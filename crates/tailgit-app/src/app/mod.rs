@@ -136,7 +136,7 @@ impl eframe::App for TailApp {
         toolbar::show(ui, view, settings, show_sidebar, &mut self.show_settings, &mut open_request);
         statusbar::state_banner(ui, view, dark);
         statusbar::status_bar(ui, view, dark, &mut show_sidebar, &mut show_details);
-        content::tab_panels(ui, view, settings, lay, show_details, dark);
+        content::tab_panels(ui, view, settings, lay, show_details, dark, &mut open_request);
 
         // Save column order / widths / visibility once the drag or click is finished.
         let cols = ui::log_table::log_columns(&ctx);
@@ -161,7 +161,13 @@ impl eframe::App for TailApp {
         }
 
         if let Some(p) = open_request {
+            let was_folder = self.repo.as_ref().is_some_and(|r| r.tab == crate::repo::Tab::Folder);
             self.open(p, &ctx);
+            if was_folder {
+                if let Some(r) = self.repo.as_mut() {
+                    r.tab = crate::repo::Tab::Folder;
+                }
+            }
         }
     }
 }

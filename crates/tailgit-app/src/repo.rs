@@ -15,6 +15,7 @@ use crate::jobs::{DiffData, DiffRequest, Jobs, LogData, Msg};
 use crate::ops::Op;
 use crate::ui::conflicts::{ConflictsDialog, MergeEditor};
 use crate::ui::dialogs::Dialog;
+use crate::ui::folder_panel::FolderState;
 
 pub const PAGE: usize = 50_000;
 
@@ -26,6 +27,7 @@ pub enum Tab {
     Log,
     Commit,
     Stash,
+    Folder,
 }
 
 /// Filter inputs as typed in the filter bar.
@@ -193,6 +195,7 @@ pub struct RepoView {
     pub last_drop: Option<DropUndo>,
     pub branch_search: String,
     pub commit_selection: Option<(bool, String)>,
+    pub folder: FolderState,
     fs_dirty: Option<Instant>,
     open_conflicts_on_status: bool,
 }
@@ -201,7 +204,8 @@ impl RepoView {
     pub fn new(git: Git, ctx: &egui::Context) -> RepoView {
         let (tx, rx) = unbounded();
         let watcher = crate::jobs::watch(git.git_dir(), tx.clone(), ctx.clone());
-        let root = git.root().display().to_string();
+        let root_path = git.root().to_path_buf();
+        let root = root_path.display().to_string();
         let name = git
             .root()
             .file_name()
@@ -240,6 +244,7 @@ impl RepoView {
             last_drop: None,
             branch_search: String::new(),
             commit_selection: None,
+            folder: FolderState::new(root_path),
             fs_dirty: None,
             open_conflicts_on_status: false,
         };

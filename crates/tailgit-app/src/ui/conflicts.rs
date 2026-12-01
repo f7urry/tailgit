@@ -563,7 +563,7 @@ fn conflicts_body(
 // ---------------------------------------------------------------- merge window
 
 mod merge_window;
-mod syntax;
+pub mod syntax;
 
 /// Accept Left / Accept Right: the whole side (deleting the file if that side deleted it).
 fn accept_op(path: &str, side: Side) -> Op {

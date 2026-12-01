@@ -14,10 +14,10 @@ use git_core::ops::PullMode;
 pub(super) fn show(
     ui: &mut egui::Ui,
     view: &mut RepoView,
-    settings: &mut Settings,
+    _settings: &mut Settings,
     show_sidebar: bool,
     show_settings: &mut bool,
-    open_request: &mut Option<PathBuf>,
+    _open_request: &mut Option<PathBuf>,
 ) {
     let dark = ui.visuals().dark_mode;
     egui::Panel::top("toolbar").frame(crate::theme::chrome(dark)).show_separator_line(false).show(ui, |ui| {
@@ -124,13 +124,13 @@ pub(super) fn show(
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.add_space(8.0);
                 ui.add_space(6.0);
-                let (set_r, open_r, st, lc, ac) = group_frame(ui, dark, |ui| {
+                let (set_r, folder_r, st, lc, ac) = group_frame(ui, dark, |ui| {
                     let lc_label = if changes > 0 { format!("Changes {changes}") } else { "Changes".to_string() };
                     let st_label = if stashes > 0 { format!("Stashes {stashes}") } else { "Stashes".to_string() };
                     (
                         // This pill lives in a right-to-left row, so buttons are added in reverse.
                         bar_button(ui, "\u{f013}", "", false, true).on_hover_text("Settings (\u{2318},)"),
-                        bar_button(ui, "\u{f07c}", "Open", false, true),
+                        bar_button(ui, "\u{f07c}", "Folder", cur == Tab::Folder, true),
                         bar_button(ui, "\u{f187}", &st_label, cur == Tab::Stash, true),
                         bar_button(ui, "\u{f15c}", &lc_label, cur == Tab::Commit, true),
                         bar_button(ui, "\u{f1da}", "Commits", cur == Tab::Log, true),
@@ -139,57 +139,9 @@ pub(super) fn show(
                 if set_r.clicked() {
                     *show_settings = true;
                 }
-                egui::Popup::menu(&open_r).show(|ui| {
-                    ui.set_width(240.0);
-                    if ui.button("\u{f07c}  Open Folder\u{2026}").clicked() {
-                        *open_request = rfd::FileDialog::new().pick_folder();
-                        ui.close();
-                    }
-                    ui.separator();
-                    if settings.recent.is_empty() {
-                        ui.weak("No recent folders");
-                    }
-                    let mut remove: Option<String> = None;
-                    for r in settings.recent.iter().take(5) {
-                        let name = std::path::Path::new(r)
-                            .file_name()
-                            .map(|n| n.to_string_lossy().into_owned())
-                            .unwrap_or_else(|| r.clone());
-                        let row_h = ui.spacing().interact_size.y;
-                        let x_w = 24.0;
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 2.0;
-                            let name_w = ui.available_width() - x_w - 2.0;
-                            let b = ui.add(
-                                egui::Button::new((name, egui::Atom::grow()))
-                                    .frame(false)
-                                    .min_size(egui::vec2(name_w, row_h))
-                                    .wrap_mode(egui::TextWrapMode::Truncate),
-                            );
-                            if b.on_hover_text(r).clicked() {
-                                *open_request = Some(PathBuf::from(r));
-                                ui.close();
-                            }
-                            if ui
-                                .add_sized([x_w, row_h], egui::Button::new("\u{f00d}").frame(false))
-                                .on_hover_text("Remove from recent")
-                                .clicked()
-                            {
-                                remove = Some(r.clone());
-                            }
-                        });
-                    }
-                    if let Some(r) = remove {
-                        settings.remove_recent(&r);
-                    }
-                    if !settings.recent.is_empty() {
-                        ui.separator();
-                        if ui.button("Clear All").clicked() {
-                            settings.clear_recent();
-                            ui.close();
-                        }
-                    }
-                });
+                if folder_r.clicked() {
+                    view.tab = Tab::Folder;
+                }
                 if lc.clicked() {
                     view.tab = Tab::Commit;
                 }
@@ -204,6 +156,8 @@ pub(super) fn show(
                     view.commit_selection = None;
                     if view.tab == Tab::Commit {
                         view.jobs.load_status();
+                    } else if view.tab == Tab::Folder {
+                        view.folder.ensure_loaded();
                     }
                 }
 

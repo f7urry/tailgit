@@ -4,6 +4,7 @@ pub mod conflicts;
 pub mod details;
 pub mod dialogs;
 pub mod diff_view;
+pub mod folder_panel;
 pub mod log_table;
 pub mod settings_window;
 pub mod stash_panel;

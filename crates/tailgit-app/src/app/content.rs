@@ -1,5 +1,7 @@
 //! Central layout: branch sidebar and the per-tab panels.
 
+use std::path::PathBuf;
+
 use eframe::egui;
 
 use super::widgets::sidebar;
@@ -47,8 +49,16 @@ pub(super) fn sidebar_panel(ui: &mut egui::Ui, view: &mut RepoView, settings: &m
     }
 }
 
-/// The main area for the active tab (log, changes or stashes) and its details/diff panes.
-pub(super) fn tab_panels(ui: &mut egui::Ui, view: &mut RepoView, settings: &mut Settings, lay: PaneLayout, show_details: bool, dark: bool) {
+/// The main area for the active tab (log, changes, stashes or folder) and its details/diff panes.
+pub(super) fn tab_panels(
+    ui: &mut egui::Ui,
+    view: &mut RepoView,
+    settings: &mut Settings,
+    lay: PaneLayout,
+    show_details: bool,
+    dark: bool,
+    open_request: &mut Option<PathBuf>,
+) {
     let isl = |o| crate::theme::island(dark, o);
     match view.tab {
         _ if lay == PaneLayout::Left => {}
@@ -145,6 +155,27 @@ pub(super) fn tab_panels(ui: &mut egui::Ui, view: &mut RepoView, settings: &mut 
                 Some(ui::diff_view::DiffAction::Confirm(d)) => view.dialog = Some(d),
                 None => {}
             }
+        }
+        Tab::Folder if lay == PaneLayout::Right => {
+            egui::CentralPanel::default()
+                .frame(isl((6, 6, 0, 3)))
+                .show(ui, |ui| ui::folder_panel::show_tree(ui, view, settings, open_request));
+        }
+        Tab::Folder => {
+            if lay == PaneLayout::All {
+                let r = egui::Panel::right("folder_tree")
+                    .frame(isl((3, 6, 0, 3)))
+                    .show_separator_line(false)
+                    .resizable(true)
+                    .default_size(320.0)
+                    .show(ui, |ui| ui::folder_panel::show_tree(ui, view, settings, open_request))
+                    .response
+                    .rect;
+                grip(ui, egui::pos2(r.left(), r.center().y), true, dark);
+            }
+            egui::CentralPanel::default()
+                .frame(isl((3, 3, 0, 3)))
+                .show(ui, |ui| ui::folder_panel::show_editor(ui, view));
         }
     }
 }
