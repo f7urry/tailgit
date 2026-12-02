@@ -117,9 +117,6 @@ pub fn show(ui: &mut egui::Ui, view: &mut RepoView) {
             {
                 actions.push(Action::Dialog(rollback_dialog(&targets)));
             }
-            if ui.button("\u{f2f1}").on_hover_text("Refresh").clicked() {
-                view.jobs.load_status();
-            }
         });
         egui::ScrollArea::vertical()
             .id_salt("status_scroll")

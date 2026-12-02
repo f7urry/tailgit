@@ -20,9 +20,6 @@ pub fn show(ui: &mut egui::Ui, view: &mut RepoView) {
                 keep_index: false,
             });
         }
-        if ui.button("\u{f2f1}").on_hover_text("Refresh").clicked() {
-            view.jobs.load_stashes();
-        }
     });
     ui.separator();
     if view.stashes.is_empty() {

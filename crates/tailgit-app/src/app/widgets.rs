@@ -46,12 +46,3 @@ pub(super) fn sidebar(ui: &mut egui::Ui, view: &mut RepoView, settings: &mut Set
     ui::branch_tree::show(ui, view, settings);
 }
 
-/// Small refresh button pinned to the top-right corner of the current panel; true when clicked.
-pub(super) fn panel_refresh(ui: &mut egui::Ui, tip: &str) -> bool {
-    let rect = ui.max_rect();
-    let size = egui::vec2(22.0, 22.0);
-    let r = egui::Rect::from_min_size(egui::pos2(rect.right() - size.x - 2.0, rect.top() + 2.0), size);
-    let text = RichText::new("\u{f021}").size(12.0).color(ui.visuals().weak_text_color());
-    let b = egui::Button::new(text).frame(false).min_size(size);
-    ui.put(r, b).on_hover_text(tip).clicked()
-}

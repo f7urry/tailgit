@@ -307,9 +307,6 @@ pub fn show_tree(
                 focus_pending: true,
             });
         }
-        if ui.button("\u{f021}").on_hover_text("Refresh folder tree").clicked() {
-            view.folder.refresh();
-        }
     });
 
     ui.add_space(4.0);

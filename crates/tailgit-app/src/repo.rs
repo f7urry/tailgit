@@ -261,44 +261,6 @@ impl RepoView {
         self.jobs.load_stashes();
     }
 
-    /// Left panel: branches/refs and working-tree status.
-    pub fn refresh_left(&mut self) {
-        self.reload_log();
-        self.jobs.load_status();
-    }
-
-    /// Center panel: whatever the active tab lists (log, changes, stashes or the open file).
-    pub fn refresh_center(&mut self) {
-        match self.tab {
-            Tab::Log => self.reload_log(),
-            Tab::Commit => self.jobs.load_status(),
-            Tab::Stash => self.jobs.load_stashes(),
-            Tab::Folder => {
-                let reload = self.folder.open_file.as_ref().filter(|f| !f.is_dirty()).map(|f| f.path.clone());
-                if let Some(path) = reload {
-                    self.folder.load_file(path);
-                }
-            }
-        }
-    }
-
-    /// Right panel: commit details / diff, or the folder tree.
-    pub fn refresh_right(&mut self) {
-        match self.tab {
-            Tab::Folder => self.folder.refresh(),
-            _ => {
-                if let Some(h) = self.log.selected_hash.clone() {
-                    self.jobs.load_details(h);
-                }
-                if let Some(d) = &mut self.diff {
-                    d.data = None;
-                    self.jobs.load_diff(d.request.clone());
-                }
-                self.jobs.load_status();
-            }
-        }
-    }
-
     pub fn saved_filters(&self) -> crate::settings::SavedFilters {
         let i = &self.log.inputs;
         crate::settings::SavedFilters {
@@ -850,6 +812,14 @@ impl RepoView {
                             }
                         }
                         Op::UndoDrop { .. } => self.notify(true, "Drop undone".into()),
+                        Op::DeleteBranch { .. } => {
+                            // Select the checked-out branch in the sidebar and show its log.
+                            let current = self.jobs.git.read(&["rev-parse", "--abbrev-ref", "HEAD"]).map(|s| s.trim().to_string()).ok();
+                            self.close_split();
+                            self.log.inputs.branch = current.filter(|b| !b.is_empty() && b != "HEAD");
+                            self.log.selected_hash = None;
+                            self.apply_filter();
+                        }
                         Op::UndoCommit(ref h) => {
                             // Put the undone commit's message back in the commit box.
                             if self.commit_message.trim().is_empty() {
