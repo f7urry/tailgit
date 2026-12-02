@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use eframe::egui;
 
-use super::widgets::sidebar;
+use super::widgets::{panel_refresh, sidebar};
 use crate::repo::{RepoView, Tab};
 use crate::settings::{Settings, SplitOrientation};
 use crate::ui::{self, PaneLayout};
@@ -17,6 +17,12 @@ fn grip(ui: &egui::Ui, center: egui::Pos2, vertical: bool, dark: bool) {
         let pos = if vertical { center + egui::vec2(0.0, off) } else { center + egui::vec2(off, 0.0) };
         ui.painter().circle_filled(pos, 1.6, color);
     }
+}
+
+/// Runs `add`, then pins a refresh button to the panel corner; true when it was clicked.
+fn refreshed(ui: &mut egui::Ui, tip: &str, add: impl FnOnce(&mut egui::Ui)) -> bool {
+    add(ui);
+    panel_refresh(ui, tip)
 }
 
 /// Full-height branch sidebar (Fork / Finder layout), under the window controls.
@@ -40,7 +46,9 @@ pub(super) fn sidebar_panel(ui: &mut egui::Ui, view: &mut RepoView, settings: &m
                 if drag.drag_started() {
                     ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
                 }
-                sidebar(ui, view, settings)
+                if refreshed(ui, "Refresh branches", |ui| sidebar(ui, view, settings)) {
+                    view.refresh_left();
+                }
             });
         if lay != PaneLayout::Left {
             let r = resp.response.rect;
@@ -63,20 +71,28 @@ pub(super) fn tab_panels(
     match view.tab {
         _ if lay == PaneLayout::Left => {}
         Tab::Log if lay == PaneLayout::Right => {
-            egui::CentralPanel::default().frame(isl((6, 6, 0, 3))).show(ui, |ui| ui::details::show(ui, view));
+            let clicked = egui::CentralPanel::default()
+                .frame(isl((6, 6, 0, 3)))
+                .show(ui, |ui| refreshed(ui, "Refresh details", |ui| ui::details::show(ui, view)))
+                .inner;
+            if clicked {
+                view.refresh_right();
+            }
         }
         Tab::Log => {
             let prev_main = view.log.selected_hash.clone();
             let prev_split = view.split.as_ref().and_then(|s| s.selected_hash.clone());
             if lay == PaneLayout::All && show_details {
-                let r = egui::Panel::right("details")
+                let out = egui::Panel::right("details")
                     .frame(isl((3, 6, 0, 3)))
                     .show_separator_line(false)
                     .resizable(true)
                     .default_size(380.0)
-                    .show(ui, |ui| ui::details::show(ui, view))
-                    .response
-                    .rect;
+                    .show(ui, |ui| refreshed(ui, "Refresh details", |ui| ui::details::show(ui, view)));
+                let r = out.response.rect;
+                if out.inner {
+                    view.refresh_right();
+                }
                 grip(ui, egui::pos2(r.left(), r.center().y), true, dark);
             }
             if view.diff.is_some() {
@@ -102,23 +118,39 @@ pub(super) fn tab_panels(
                     view.diff = None;
                 }
             }
-            egui::CentralPanel::default().frame(isl((3, 3, 0, 3))).show(ui, |ui| {
-                ui::log_table::filter_bar(ui, view);
-                ui.add_space(4.0);
-                if view.split.is_some() {
-                    split_logs(ui, view, settings.split_orientation, dark);
-                } else {
-                    ui::log_table::table(ui, view);
-                }
-            });
+            let clicked = egui::CentralPanel::default()
+                .frame(isl((3, 3, 0, 3)))
+                .show(ui, |ui| {
+                    refreshed(ui, "Refresh log", |ui| {
+                        ui::log_table::filter_bar(ui, view);
+                        ui.add_space(4.0);
+                        if view.split.is_some() {
+                            split_logs(ui, view, settings.split_orientation, dark);
+                        } else {
+                            ui::log_table::table(ui, view);
+                        }
+                    })
+                })
+                .inner;
+            if clicked {
+                view.refresh_center();
+            }
             view.sync_split_focus(prev_main, prev_split);
+            if std::mem::take(&mut view.filters_applied) {
+                settings.set_log_filters(&view.root, view.saved_filters());
+            }
         }
         Tab::Commit | Tab::Stash => {
             let list = |ui: &mut egui::Ui, view: &mut RepoView| {
-                if view.tab == Tab::Commit {
-                    ui::commit_panel::show(ui, view)
-                } else {
-                    ui::stash_panel::show(ui, view)
+                let clicked = refreshed(ui, "Refresh", |ui| {
+                    if view.tab == Tab::Commit {
+                        ui::commit_panel::show(ui, view)
+                    } else {
+                        ui::stash_panel::show(ui, view)
+                    }
+                });
+                if clicked {
+                    view.refresh_center();
                 }
             };
             if lay == PaneLayout::Center {
@@ -136,19 +168,27 @@ pub(super) fn tab_panels(
             }
             let mut action = None;
             if lay != PaneLayout::Center {
-            egui::CentralPanel::default().frame(isl((if lay == PaneLayout::Right { 6 } else { 3 }, 6, 0, 3))).show(ui, |ui| match &mut view.diff {
-                Some(d) => {
-                    let mut sbs = settings.side_by_side;
-                    action = ui::diff_view::show(ui, d, &mut sbs, false).action;
-                    if sbs != settings.side_by_side {
-                        settings.side_by_side = sbs;
-                        settings.save();
-                    }
-                }
-                None => {
-                    ui.centered_and_justified(|ui| ui.weak("Select a file to see its changes"));
-                }
-            });
+            let clicked = egui::CentralPanel::default()
+                .frame(isl((if lay == PaneLayout::Right { 6 } else { 3 }, 6, 0, 3)))
+                .show(ui, |ui| {
+                    refreshed(ui, "Refresh diff", |ui| match &mut view.diff {
+                        Some(d) => {
+                            let mut sbs = settings.side_by_side;
+                            action = ui::diff_view::show(ui, d, &mut sbs, false).action;
+                            if sbs != settings.side_by_side {
+                                settings.side_by_side = sbs;
+                                settings.save();
+                            }
+                        }
+                        None => {
+                            ui.centered_and_justified(|ui| ui.weak("Select a file to see its changes"));
+                        }
+                    })
+                })
+                .inner;
+            if clicked {
+                view.refresh_right();
+            }
             }
             match action {
                 Some(ui::diff_view::DiffAction::Run(op)) => view.run(op),
@@ -157,25 +197,35 @@ pub(super) fn tab_panels(
             }
         }
         Tab::Folder if lay == PaneLayout::Right => {
-            egui::CentralPanel::default()
+            let clicked = egui::CentralPanel::default()
                 .frame(isl((6, 6, 0, 3)))
-                .show(ui, |ui| ui::folder_panel::show_tree(ui, view, settings, open_request));
+                .show(ui, |ui| refreshed(ui, "Refresh tree", |ui| ui::folder_panel::show_tree(ui, view, settings, open_request)))
+                .inner;
+            if clicked {
+                view.refresh_right();
+            }
         }
         Tab::Folder => {
             if lay == PaneLayout::All {
-                let r = egui::Panel::right("folder_tree")
+                let out = egui::Panel::right("folder_tree")
                     .frame(isl((3, 6, 0, 3)))
                     .show_separator_line(false)
                     .resizable(true)
                     .default_size(320.0)
-                    .show(ui, |ui| ui::folder_panel::show_tree(ui, view, settings, open_request))
-                    .response
-                    .rect;
+                    .show(ui, |ui| refreshed(ui, "Refresh tree", |ui| ui::folder_panel::show_tree(ui, view, settings, open_request)));
+                let r = out.response.rect;
+                if out.inner {
+                    view.refresh_right();
+                }
                 grip(ui, egui::pos2(r.left(), r.center().y), true, dark);
             }
-            egui::CentralPanel::default()
+            let clicked = egui::CentralPanel::default()
                 .frame(isl((3, 3, 0, 3)))
-                .show(ui, |ui| ui::folder_panel::show_editor(ui, view));
+                .show(ui, |ui| refreshed(ui, "Reload file", |ui| ui::folder_panel::show_editor(ui, view)))
+                .inner;
+            if clicked {
+                view.refresh_center();
+            }
         }
     }
 }

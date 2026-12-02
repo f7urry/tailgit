@@ -130,7 +130,7 @@ pub(super) fn show(
                     (
                         // This pill lives in a right-to-left row, so buttons are added in reverse.
                         bar_button(ui, "\u{f013}", "", false, true).on_hover_text("Settings (\u{2318},)"),
-                        bar_button(ui, "\u{f07c}", "Folder", cur == Tab::Folder, true),
+                        bar_button(ui, "\u{f07c}", "Workspace", cur == Tab::Folder, true),
                         bar_button(ui, "\u{f187}", &st_label, cur == Tab::Stash, true),
                         bar_button(ui, "\u{f15c}", &lc_label, cur == Tab::Commit, true),
                         bar_button(ui, "\u{f1da}", "Commits", cur == Tab::Log, true),

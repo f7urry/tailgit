@@ -197,6 +197,8 @@ pub struct RepoView {
     pub commit_selection: Option<(bool, String)>,
     pub folder: FolderState,
     fs_dirty: Option<Instant>,
+    /// Set by `apply_filter`; the app persists the filters and clears it.
+    pub filters_applied: bool,
     open_conflicts_on_status: bool,
 }
 
@@ -246,6 +248,7 @@ impl RepoView {
             commit_selection: None,
             folder: FolderState::new(root_path),
             fs_dirty: None,
+            filters_applied: false,
             open_conflicts_on_status: false,
         };
         view.refresh_all();
@@ -258,6 +261,70 @@ impl RepoView {
         self.jobs.load_stashes();
     }
 
+    /// Left panel: branches/refs and working-tree status.
+    pub fn refresh_left(&mut self) {
+        self.reload_log();
+        self.jobs.load_status();
+    }
+
+    /// Center panel: whatever the active tab lists (log, changes, stashes or the open file).
+    pub fn refresh_center(&mut self) {
+        match self.tab {
+            Tab::Log => self.reload_log(),
+            Tab::Commit => self.jobs.load_status(),
+            Tab::Stash => self.jobs.load_stashes(),
+            Tab::Folder => {
+                let reload = self.folder.open_file.as_ref().filter(|f| !f.is_dirty()).map(|f| f.path.clone());
+                if let Some(path) = reload {
+                    self.folder.load_file(path);
+                }
+            }
+        }
+    }
+
+    /// Right panel: commit details / diff, or the folder tree.
+    pub fn refresh_right(&mut self) {
+        match self.tab {
+            Tab::Folder => self.folder.refresh(),
+            _ => {
+                if let Some(h) = self.log.selected_hash.clone() {
+                    self.jobs.load_details(h);
+                }
+                if let Some(d) = &mut self.diff {
+                    d.data = None;
+                    self.jobs.load_diff(d.request.clone());
+                }
+                self.jobs.load_status();
+            }
+        }
+    }
+
+    pub fn saved_filters(&self) -> crate::settings::SavedFilters {
+        let i = &self.log.inputs;
+        crate::settings::SavedFilters {
+            user: i.user.clone(),
+            after: i.after.clone(),
+            before: i.before.clone(),
+            paths: i.paths.clone(),
+            no_merges: i.no_merges,
+        }
+    }
+
+    /// Restores remembered filters for this workspace and reloads the log.
+    pub fn restore_filters(&mut self, f: &crate::settings::SavedFilters) {
+        if *f == crate::settings::SavedFilters::default() {
+            return;
+        }
+        let i = &mut self.log.inputs;
+        i.user = f.user.clone();
+        i.after = f.after.clone();
+        i.before = f.before.clone();
+        i.paths = f.paths.clone();
+        i.no_merges = f.no_merges;
+        self.apply_filter();
+        self.filters_applied = false;
+    }
+
     pub fn reload_log(&mut self) {
         self.log.reload(&self.jobs, false, self.topo_order);
         if let Some(s) = &mut self.split {
@@ -266,6 +333,7 @@ impl RepoView {
     }
 
     pub fn apply_filter(&mut self) {
+        self.filters_applied = true;
         self.log.max_count = PAGE;
         // The split pane follows the main filters, keeping its own branch.
         if let Some(s) = &mut self.split {

@@ -12,6 +12,9 @@ pub struct Settings {
     /// Repository root -> favorite ref names (e.g. `main`, `origin/main`).
     #[serde(default)]
     pub favorites: BTreeMap<String, BTreeSet<String>>,
+    /// Workspace root -> log filters chosen in the Filters popover.
+    #[serde(default)]
+    pub log_filters: BTreeMap<String, SavedFilters>,
     #[serde(default)]
     pub side_by_side: bool,
     /// Merge window: "Automatically apply non-conflicting changes" (off by default, as in IntelliJ).
@@ -68,6 +71,17 @@ pub struct Settings {
     /// Details pane visibility (status bar toggle).
     #[serde(default = "yes")]
     pub show_details: bool,
+}
+
+/// Log filters remembered per workspace.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SavedFilters {
+    pub user: String,
+    pub after: String,
+    pub before: String,
+    pub paths: String,
+    pub no_merges: bool,
 }
 
 /// Commit log columns: ids are 0 Subject, 1 Branches, 2 Author, 3 Hash, 4 Date.
@@ -207,6 +221,16 @@ impl Settings {
 
     pub fn clear_recent(&mut self) {
         self.recent.clear();
+        self.save();
+    }
+
+    /// Stores (or clears, when empty) the filters of one workspace and saves.
+    pub fn set_log_filters(&mut self, root: &str, f: SavedFilters) {
+        if f == SavedFilters::default() {
+            self.log_filters.remove(root);
+        } else {
+            self.log_filters.insert(root.to_string(), f);
+        }
         self.save();
     }
 

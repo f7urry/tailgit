@@ -69,7 +69,11 @@ impl TailApp {
                 let root = git.root().display().to_string();
                 self.settings.add_recent(&root);
                 ctx.send_viewport_cmd(egui::ViewportCommand::Title(format!("TailGIT — {root}")));
-                self.repo = Some(RepoView::new(git, ctx));
+                let mut view = RepoView::new(git, ctx);
+                if let Some(f) = self.settings.log_filters.get(&root) {
+                    view.restore_filters(f);
+                }
+                self.repo = Some(view);
                 self.error = None;
             }
             Err(e) => self.error = Some(e.to_string()),
