@@ -34,6 +34,15 @@ pub fn read_state(git: &Git) -> RepoState {
         RepoState::CherryPicking
     } else if d.join("REVERT_HEAD").is_file() {
         RepoState::Reverting
+    } else if d.join("sequencer").is_dir() {
+        // A multi-commit cherry-pick/revert whose stopped commit was resolved with a plain
+        // `git commit`: the *_HEAD file is gone but the remaining picks are still queued.
+        let todo = std::fs::read_to_string(d.join("sequencer").join("todo")).unwrap_or_default();
+        let first = todo.lines().map(str::trim).find(|l| !l.is_empty() && !l.starts_with('#'));
+        match first.and_then(|l| l.split_whitespace().next()) {
+            Some("revert") | Some("r") => RepoState::Reverting,
+            _ => RepoState::CherryPicking,
+        }
     } else {
         RepoState::Normal
     }

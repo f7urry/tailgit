@@ -495,6 +495,11 @@ pub fn cherry_pick(git: &Git, hashes: &[String], append_origin: bool) -> Result<
 }
 
 pub fn cherry_pick_continue(git: &Git) -> Result<String> {
+    // An already-applied (empty) pick can't be continued — git says "nothing to commit"
+    // and stays stuck; skipping it is what the user means.
+    if is_empty_pick(git, "CHERRY_PICK_HEAD") {
+        return git.write(&["cherry-pick", "--skip"]);
+    }
     git.write(&["cherry-pick", "--continue"])
 }
 
@@ -513,6 +518,9 @@ pub fn revert(git: &Git, hashes: &[String]) -> Result<String> {
 }
 
 pub fn revert_continue(git: &Git) -> Result<String> {
+    if is_empty_pick(git, "REVERT_HEAD") {
+        return git.write(&["revert", "--skip"]);
+    }
     git.write(&["revert", "--continue"])
 }
 
@@ -681,4 +689,18 @@ pub fn push(git: &Git, opts: &PushOptions, progress: impl FnMut(&str)) -> Result
 pub fn push_tag(git: &Git, remote: &str, tag: &str) -> Result<String> {
     let spec = format!("refs/tags/{tag}");
     git.write(&["push", "--porcelain", remote, &spec])
+}
+
+/// True when `head_file` exists, nothing is unmerged and the index matches HEAD,
+/// i.e. the stopped cherry-pick/revert would produce an empty commit.
+fn is_empty_pick(git: &Git, head_file: &str) -> bool {
+    use crate::runner::Access;
+    if !git.git_dir().join(head_file).is_file() {
+        return false;
+    }
+    let unmerged = git.read(&["diff", "--name-only", "--diff-filter=U"]).unwrap_or_default();
+    if !unmerged.trim().is_empty() {
+        return false;
+    }
+    matches!(git.exec(&["diff", "--cached", "--quiet", "HEAD"], None, Access::Read), Ok(o) if o.success())
 }
