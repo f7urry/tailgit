@@ -101,15 +101,19 @@ pub(super) fn tab_panels(
                     view.diff = None;
                 }
             }
-            egui::CentralPanel::default().frame(isl((3, 3, 0, 3))).show(ui, |ui| {
-                ui::log_table::filter_bar(ui, view);
-                ui.add_space(4.0);
-                if view.split.is_some() {
+            if view.split.is_some() {
+                // Split view: each log gets its own island card, so the central panel is just a gap.
+                let gap = egui::Frame::new().outer_margin(egui::Margin { left: 3, right: 3, top: 0, bottom: 3 });
+                egui::CentralPanel::default().frame(gap).show(ui, |ui| {
                     split_logs(ui, view, settings.split_orientation, dark);
-                } else {
+                });
+            } else {
+                egui::CentralPanel::default().frame(isl((3, 3, 0, 3))).show(ui, |ui| {
+                    ui::log_table::filter_bar(ui, view);
+                    ui.add_space(4.0);
                     ui::log_table::table(ui, view);
-                }
-            });
+                });
+            }
             view.sync_split_focus(prev_main, prev_split);
             if std::mem::take(&mut view.filters_applied) {
                 settings.set_log_filters(&view.root, view.saved_filters());
@@ -189,17 +193,17 @@ fn split_logs(ui: &mut egui::Ui, view: &mut RepoView, orientation: SplitOrientat
     let (panel, margin) = match orientation {
         SplitOrientation::Vertical => (
             egui::Panel::right("split_log_v").default_size(ui.available_width() / 2.0).min_size(240.0),
-            egui::Margin { left: 8, right: 0, top: 0, bottom: 0 },
+            (6, 0, 0, 0),
         ),
         SplitOrientation::Horizontal => (
             egui::Panel::bottom("split_log_h").default_size(ui.available_height() / 2.0).min_size(120.0),
-            egui::Margin { left: 0, right: 0, top: 8, bottom: 0 },
+            (0, 0, 6, 0),
         ),
     };
     let r = panel
         .resizable(true)
-        .show_separator_line(true)
-        .frame(egui::Frame::new().inner_margin(margin))
+        .show_separator_line(false)
+        .frame(crate::theme::island(dark, margin))
         .show(ui, |ui| {
             ui.push_id("split_pane", |ui| {
                 let branch = view.split_branch().unwrap_or_default().to_string();
@@ -210,10 +214,12 @@ fn split_logs(ui: &mut egui::Ui, view: &mut RepoView, orientation: SplitOrientat
         .response
         .rect;
     match orientation {
-        SplitOrientation::Vertical => grip(ui, egui::pos2(r.left() + 4.0, r.center().y), true, dark),
-        SplitOrientation::Horizontal => grip(ui, egui::pos2(r.center().x, r.top() + 4.0), false, dark),
+        SplitOrientation::Vertical => grip(ui, egui::pos2(r.left() + 3.0, r.center().y), true, dark),
+        SplitOrientation::Horizontal => grip(ui, egui::pos2(r.center().x, r.top() + 3.0), false, dark),
     }
-    egui::CentralPanel::default().frame(egui::Frame::new()).show(ui, |ui| {
+    egui::CentralPanel::default().frame(crate::theme::island(dark, (0, 0, 0, 0))).show(ui, |ui| {
+        ui::log_table::filter_bar(ui, view);
+        ui.add_space(4.0);
         ui.push_id("main_pane", |ui| {
             let current = view.log.data.as_ref().and_then(|d| d.refs.head.branch_name()).unwrap_or("HEAD").to_string();
             let shown = view.log.inputs.branch.clone().unwrap_or_else(|| "All branches".into());

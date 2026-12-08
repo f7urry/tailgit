@@ -136,7 +136,8 @@ pub fn file_label(ui: &mut egui::Ui, kind: ChangeKind, path: &str, selected: boo
             egui::TextFormat::simple(font, ui.visuals().weak_text_color()),
         );
     }
-    ui.selectable_label(selected, job)
+    // Truncate so a long path can't force the surrounding resizable panel wider.
+    ui.add(egui::Button::selectable(selected, job).truncate())
 }
 
 pub fn status_kind(code: char) -> ChangeKind {

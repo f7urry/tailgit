@@ -47,6 +47,16 @@ pub(super) fn show(
             let changes = view.change_count();
             let stashes = view.stashes.len();
             let before = view.tab;
+            for (key, tab) in [
+                (egui::Key::Num1, Tab::Folder),
+                (egui::Key::Num2, Tab::Log),
+                (egui::Key::Num3, Tab::Commit),
+                (egui::Key::Num4, Tab::Stash),
+            ] {
+                if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, key)) {
+                    view.tab = tab;
+                }
+            }
             let cur = view.tab;
             let target = {
                 let sel = view.log.inputs.branch.as_deref().filter(|b| *b != "HEAD");
@@ -124,16 +134,16 @@ pub(super) fn show(
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.add_space(8.0);
                 ui.add_space(6.0);
-                let (set_r, folder_r, st, lc, ac) = group_frame(ui, dark, |ui| {
+                let (set_r, st, lc, ac, folder_r) = group_frame(ui, dark, |ui| {
                     let lc_label = if changes > 0 { format!("Changes {changes}") } else { "Changes".to_string() };
                     let st_label = if stashes > 0 { format!("Stashes {stashes}") } else { "Stashes".to_string() };
                     (
                         // This pill lives in a right-to-left row, so buttons are added in reverse.
                         bar_button(ui, "\u{f013}", "", false, true).on_hover_text("Settings (\u{2318},)"),
-                        bar_button(ui, "\u{f07c}", "Workspace", cur == Tab::Folder, true),
-                        bar_button(ui, "\u{f187}", &st_label, cur == Tab::Stash, true),
-                        bar_button(ui, "\u{f15c}", &lc_label, cur == Tab::Commit, true),
-                        bar_button(ui, "\u{f1da}", "Commits", cur == Tab::Log, true),
+                        bar_button(ui, "\u{f187}", &st_label, cur == Tab::Stash, true).on_hover_text("Stashes (\u{2318}4)"),
+                        bar_button(ui, "\u{f15c}", &lc_label, cur == Tab::Commit, true).on_hover_text("Changes (\u{2318}3)"),
+                        bar_button(ui, "\u{f1da}", "Commits", cur == Tab::Log, true).on_hover_text("Commits (\u{2318}2)"),
+                        bar_button(ui, "\u{f07c}", "Workspace", cur == Tab::Folder, true).on_hover_text("Workspace (\u{2318}1)"),
                     )
                 });
                 if set_r.clicked() {
