@@ -1,9 +1,11 @@
 //! Commit details panel: changed files on top, metadata below.
 
 use eframe::egui::{self, RichText};
-use git_core::log::CommitDetails;
+use git_core::log::{ChangeKind, CommitDetails, FileChange};
 
-use crate::repo::RepoView;
+use crate::ops::Op;
+use crate::repo::{RepoView, Tab};
+use crate::ui::dialogs::{self, Dialog};
 use crate::ui::{file_label, format_full_time, ref_badge};
 
 pub fn show(ui: &mut egui::Ui, view: &mut RepoView) {
@@ -47,6 +49,7 @@ pub fn show(ui: &mut egui::Ui, view: &mut RepoView) {
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 let open_path = view.diff.as_ref().map(|d| d.request.new_path.clone());
+                let mut action = None;
                 for change in &details.changes {
                     let sel = open_path.as_deref() == Some(change.path.as_str()) && view.diff.is_some();
                     let r = file_label(ui, change.kind, &change.path, sel);
@@ -55,11 +58,140 @@ pub fn show(ui: &mut egui::Ui, view: &mut RepoView) {
                         None => r,
                     };
                     if r.clicked() {
-                        view.open_commit_file_diff(&details, change);
+                        action = Some(FileAction::Diff(change.clone()));
                     }
+                    r.context_menu(|ui| file_menu(ui, &details, change, &mut action));
+                }
+                if let Some(a) = action {
+                    apply(view, &details, a);
                 }
             });
     });
+}
+
+enum FileAction {
+    Diff(FileChange),
+    Edit(String),
+    History(String),
+    Reveal(String),
+    Dialog(Dialog),
+}
+
+fn file_menu(ui: &mut egui::Ui, d: &CommitDetails, c: &FileChange, action: &mut Option<FileAction>) {
+    ui.spacing_mut().button_padding = egui::vec2(14.0, 6.0);
+    let short = &d.hash[..d.hash.len().min(8)];
+    let deleted = c.kind == ChangeKind::Deleted;
+    let mut pick = |ui: &mut egui::Ui, a: FileAction| {
+        *action = Some(a);
+        ui.close();
+    };
+
+    if ui.button("Show Diff").clicked() {
+        pick(ui, FileAction::Diff(c.clone()));
+    }
+    if ui
+        .add_enabled(!deleted, egui::Button::new("Edit Source"))
+        .on_hover_text("Open the working copy of this file in the editor")
+        .clicked()
+    {
+        pick(ui, FileAction::Edit(c.path.clone()));
+    }
+    ui.separator();
+
+    let mut paths = vec![c.path.clone()];
+    if let Some(old) = &c.old_path {
+        paths.insert(0, old.clone());
+    }
+    if ui
+        .button("Revert Selected Changes…")
+        .on_hover_text("Undo this commit's change to the file in the working tree, keeping later edits")
+        .clicked()
+    {
+        let dlg = dialogs::confirm_with(
+            "Revert Selected Changes",
+            format!("Undo the changes commit {short} made to '{}' in your working tree?", c.path),
+            Op::RevertFileChange { hash: d.hash.clone(), paths },
+            true,
+            "Revert",
+        );
+        pick(ui, FileAction::Dialog(dlg.expect("dialog")));
+    }
+    if ui
+        .button("Get from Revision…")
+        .on_hover_text("Replace the working copy with the file as of this commit")
+        .clicked()
+    {
+        let text = if deleted {
+            format!("'{}' was deleted in {short}. Delete it from the working tree?", c.path)
+        } else {
+            format!("Replace '{}' with its version from {short}? Local changes to it are lost.", c.path)
+        };
+        let op = Op::CheckoutFileAt { rev: d.hash.clone(), path: c.path.clone() };
+        pick(ui, FileAction::Dialog(dialogs::confirm_with("Get from Revision", text, op, true, "Get").expect("dialog")));
+    }
+    let parent = d.parents.first();
+    if ui
+        .add_enabled(parent.is_some(), egui::Button::new("Restore Version Before Commit…"))
+        .on_hover_text("Replace the working copy with the file as of this commit's parent")
+        .clicked()
+    {
+        if let Some(p) = parent {
+            let path = c.old_path.clone().unwrap_or_else(|| c.path.clone());
+            let text = if c.kind == ChangeKind::Added {
+                format!("'{path}' did not exist before {short}. Delete it from the working tree?")
+            } else {
+                format!("Replace '{path}' with its version before {short}? Local changes to it are lost.")
+            };
+            let op = Op::CheckoutFileAt { rev: p.clone(), path };
+            pick(ui, FileAction::Dialog(dialogs::confirm_with("Restore Previous Version", text, op, true, "Restore").expect("dialog")));
+        }
+    }
+    ui.separator();
+
+    if ui.button("Show History for File").clicked() {
+        pick(ui, FileAction::History(c.path.clone()));
+    }
+    if ui.button("Copy Path").clicked() {
+        ui.ctx().copy_text(c.path.clone());
+        ui.close();
+    }
+    if ui.button("Copy Revision Number").clicked() {
+        ui.ctx().copy_text(d.hash.clone());
+        ui.close();
+    }
+    if ui.add_enabled(!deleted, egui::Button::new("Reveal in File Manager")).clicked() {
+        pick(ui, FileAction::Reveal(c.path.clone()));
+    }
+}
+
+fn apply(view: &mut RepoView, d: &CommitDetails, a: FileAction) {
+    match a {
+        FileAction::Diff(c) => view.open_commit_file_diff(d, &c),
+        FileAction::Edit(path) => {
+            view.tab = Tab::Folder;
+            view.folder.ensure_loaded();
+            view.folder.request_open_file(std::path::Path::new(&view.root).join(path));
+        }
+        FileAction::History(path) => {
+            view.log.inputs.paths = path;
+            view.apply_filter();
+        }
+        FileAction::Reveal(path) => {
+            let full = std::path::Path::new(&view.root).join(path);
+            reveal(&full);
+        }
+        FileAction::Dialog(dlg) => view.dialog = Some(dlg),
+    }
+}
+
+fn reveal(path: &std::path::Path) {
+    #[cfg(target_os = "macos")]
+    let r = std::process::Command::new("open").arg("-R").arg(path).spawn();
+    #[cfg(target_os = "windows")]
+    let r = std::process::Command::new("explorer").arg("/select,").arg(path).spawn();
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    let r = std::process::Command::new("xdg-open").arg(path.parent().unwrap_or(path)).spawn();
+    let _ = r;
 }
 
 fn meta(ui: &mut egui::Ui, view: &mut RepoView, d: &CommitDetails) {

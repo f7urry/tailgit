@@ -844,6 +844,9 @@ impl RepoView {
                     }
                 } else {
                     let first = text.lines().find(|l| !l.trim().is_empty()).unwrap_or("failed");
+                    if op.is_checkout() && is_local_changes_error(&text) {
+                        self.dialog = Some(crate::ui::dialogs::Dialog::CheckoutChanges { op: op.clone(), details: text.clone() });
+                    }
                     if matches!(op, Op::UndoDrop { .. }) {
                         self.notify(false, format!("Undo drop failed: {first}"));
                     } else {
@@ -867,4 +870,9 @@ impl RepoView {
             }
         }
     }
+}
+
+/// Git refuses a checkout when local changes would be overwritten by it.
+fn is_local_changes_error(text: &str) -> bool {
+    text.contains("would be overwritten by checkout") || text.contains("Please commit your changes or stash them")
 }

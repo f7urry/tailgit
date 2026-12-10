@@ -561,6 +561,46 @@ pub fn rollback(git: &Git, paths: &[String]) -> Result<String> {
     ))
 }
 
+/// Undoes one file's part of `hash` in the work tree by applying its patch in reverse
+/// (IntelliJ "Revert Selected Changes"). Later edits to the file are kept; a clash fails.
+pub fn revert_file_change(git: &Git, hash: &str, paths: &[String]) -> Result<String> {
+    let patch = git.read_bytes(&with_paths(
+        vec!["show", "--format=", "--binary", "--first-parent", "-m", "--no-color", "--no-ext-diff", hash],
+        paths,
+    ))?;
+    if patch.iter().all(|b| b.is_ascii_whitespace()) {
+        return Err(GitError::Invalid("No changes to revert for this file".into()));
+    }
+    // Exact context first, then looser context, then a 3-way merge (leaves conflict markers).
+    let attempts: [&[&str]; 3] = [
+        &["apply", "-R", "--whitespace=nowarn", "-"],
+        &["apply", "-R", "-C1", "--whitespace=nowarn", "-"],
+        &["apply", "-R", "--3way", "--whitespace=nowarn", "-"],
+    ];
+    let mut last = None;
+    for args in attempts {
+        match git.write_stdin(args, &patch) {
+            Ok(out) => return Ok(out),
+            Err(e) => last = Some(e),
+        }
+    }
+    Err(last.expect("attempted"))
+}
+
+/// Sets `path` in the index and work tree to its content at `rev`, or removes it
+/// when the file does not exist there (IntelliJ "Get from Revision").
+pub fn checkout_file_at(git: &Git, rev: &str, path: &str) -> Result<String> {
+    let spec = format!("{rev}:{path}");
+    let exists = git
+        .exec(&["cat-file", "-e", &spec], None, crate::runner::Access::Read)?
+        .success();
+    if exists {
+        git.write(&["checkout", rev, "--", path])
+    } else {
+        git.write(&["rm", "-q", "--ignore-unmatch", "--", path])
+    }
+}
+
 /// Discards unstaged changes only (restores from the index).
 pub fn discard_worktree(git: &Git, paths: &[String]) -> Result<String> {
     git.write(&with_paths(vec!["restore", "--worktree"], paths))

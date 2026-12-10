@@ -10,6 +10,9 @@ pub enum Op {
     CheckoutDetached(String),
     CheckoutTracking { local: String, remote: String },
     CheckoutNewBranch { name: String, start: String },
+    /// A checkout blocked by local changes, retried after dealing with them:
+    /// `rollback` discards them; otherwise they are stashed and re-applied afterwards.
+    CheckoutWithChanges { checkout: Box<Op>, rollback: bool },
     CreateBranch { name: String, start: String },
     DeleteBranch { name: String, force: bool },
     DeleteRemoteBranch { remote: String, branch: String },
@@ -51,6 +54,10 @@ pub enum Op {
     StageAll,
     Unstage(Vec<String>),
     Rollback(Vec<String>),
+    /// Undo one commit's change to these files (old and new path) in the work tree.
+    RevertFileChange { hash: String, paths: Vec<String> },
+    /// Restore a file to its content at `rev` (deletes it if absent there).
+    CheckoutFileAt { rev: String, path: String },
     DeleteUntracked(Vec<String>),
     Commit { message: String, amend: bool, push_after: bool },
     StashPush { message: String, include_untracked: bool, keep_index: bool },
@@ -84,12 +91,23 @@ fn short(s: &str) -> &str {
 }
 
 impl Op {
+    /// True for ops that switch HEAD and can be refused because of local changes.
+    pub fn is_checkout(&self) -> bool {
+        matches!(
+            self,
+            Op::Checkout(_) | Op::CheckoutDetached(_) | Op::CheckoutTracking { .. } | Op::CheckoutNewBranch { .. }
+        )
+    }
+
     pub fn title(&self) -> String {
         match self {
             Op::Checkout(r) => format!("Checkout {}", short(r)),
             Op::CheckoutDetached(r) => format!("Checkout revision {}", short(r)),
             Op::CheckoutTracking { local, remote } => format!("Checkout {remote} as {local}"),
             Op::CheckoutNewBranch { name, .. } => format!("Create and checkout {name}"),
+            Op::CheckoutWithChanges { checkout, rollback } => {
+                format!("{} ({})", checkout.title(), if *rollback { "rollback changes" } else { "stash and apply" })
+            }
             Op::CreateBranch { name, .. } => format!("Create branch {name}"),
             Op::DeleteBranch { name, .. } => format!("Delete branch {name}"),
             Op::DeleteRemoteBranch { remote, branch } => format!("Delete {remote}/{branch}"),
@@ -129,6 +147,10 @@ impl Op {
             Op::StageAll => "Stage all".into(),
             Op::Unstage(p) => format!("Unstage {} file(s)", p.len()),
             Op::Rollback(p) => format!("Rollback {} file(s)", p.len()),
+            Op::RevertFileChange { hash, paths } => {
+                format!("Revert {} in {}", paths.last().map(String::as_str).unwrap_or(""), short(hash))
+            }
+            Op::CheckoutFileAt { rev, path } => format!("Get {path} from {}", short(rev)),
             Op::DeleteUntracked(p) => format!("Delete {} file(s)", p.len()),
             Op::Commit { amend, .. } => if *amend { "Amend commit" } else { "Commit" }.into(),
             Op::StashPush { .. } => "Stash changes".into(),
@@ -159,6 +181,24 @@ impl Op {
             Op::CheckoutDetached(r) => ops::checkout_detached(git, &r),
             Op::CheckoutTracking { local, remote } => ops::checkout_tracking(git, &local, &remote),
             Op::CheckoutNewBranch { name, start } => ops::checkout_new_branch(git, &name, &start),
+            Op::CheckoutWithChanges { checkout, rollback } => {
+                if rollback {
+                    ops::reset(git, "HEAD", ResetMode::Hard)?;
+                    checkout.run(git, progress)
+                } else {
+                    stash::push(git, "tailgit: auto-stash before checkout", false, false)?;
+                    let out = match checkout.run(git, progress) {
+                        Ok(out) => out,
+                        Err(e) => {
+                            // Checkout failed: put the changes back where they were.
+                            let _ = stash::pop(git, "stash@{0}", false);
+                            return Err(e);
+                        }
+                    };
+                    let applied = stash::pop(git, "stash@{0}", false)?;
+                    Ok(format!("{out}\n{applied}"))
+                }
+            }
             Op::CreateBranch { name, start } => ops::create_branch(git, &name, &start),
             Op::DeleteBranch { name, force } => ops::delete_branch(git, &name, force),
             Op::DeleteRemoteBranch { remote, branch } => ops::delete_remote_branch(git, &remote, &branch),
@@ -201,6 +241,8 @@ impl Op {
             Op::StageAll => ops::stage_all(git),
             Op::Unstage(p) => ops::unstage(git, &p),
             Op::Rollback(p) => ops::rollback(git, &p),
+            Op::RevertFileChange { hash, paths } => ops::revert_file_change(git, &hash, &paths),
+            Op::CheckoutFileAt { rev, path } => ops::checkout_file_at(git, &rev, &path),
             Op::DeleteUntracked(p) => ops::delete_untracked(git, &p),
             Op::Commit { message, amend, .. } => ops::commit(git, &message, amend, false),
             Op::StashPush { message, include_untracked, keep_index } => {

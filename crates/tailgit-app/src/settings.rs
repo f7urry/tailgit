@@ -71,6 +71,9 @@ pub struct Settings {
     /// Details pane visibility (status bar toggle).
     #[serde(default = "yes")]
     pub show_details: bool,
+    /// Go to file (Cmd+P) palette size, kept after the user resizes it.
+    #[serde(default = "default_quick_open_size")]
+    pub quick_open_size: [f32; 2],
 }
 
 /// Log filters remembered per workspace.
@@ -122,6 +125,7 @@ fn default_ui_font_weight() -> f32 { 450.0 }
 fn default_ui_font_size() -> f32 { 13.0 }
 fn default_diff_font_size() -> f32 { 12.5 }
 fn yes() -> bool { true }
+fn default_quick_open_size() -> [f32; 2] { [640.0, 520.0] }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Appearance {

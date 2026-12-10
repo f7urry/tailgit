@@ -120,6 +120,11 @@ impl eframe::App for TailApp {
             view.reload_log();
         }
         view.poll();
+        if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::P)) {
+            view.tab = crate::repo::Tab::Folder;
+            view.folder.ensure_loaded();
+            view.folder.open_quick_open();
+        }
         if view.split.is_some() && !settings.branch_click_split {
             view.close_split();
             view.log.inputs.branch = None;
@@ -157,6 +162,7 @@ impl eframe::App for TailApp {
         }
         self.layout = lay;
         view.auto_apply_non_conflicting = settings.merge_auto_apply;
+        ui::folder_panel::show_quick_open(&ctx, view, settings);
         ui::conflicts::show(&ctx, view, settings);
         ui::dialogs::show(&ctx, view);
 

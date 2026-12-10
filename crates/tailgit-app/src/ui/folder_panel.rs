@@ -40,7 +40,16 @@ pub struct CreatePrompt {
     pub focus_pending: bool,
 }
 
+/// Cmd+P "go to file" palette state.
+pub struct QuickOpen {
+    pub query: String,
+    pub files: Vec<String>,
+    pub selected: usize,
+    pub focus_pending: bool,
+}
+
 pub struct FolderState {
+    pub quick_open: Option<QuickOpen>,
     pub root: PathBuf,
     pub children: BTreeMap<PathBuf, Vec<FsEntry>>,
     pub expanded: HashSet<PathBuf>,
@@ -55,6 +64,7 @@ pub struct FolderState {
 impl FolderState {
     pub fn new(root: PathBuf) -> Self {
         Self {
+            quick_open: None,
             root,
             children: BTreeMap::new(),
             expanded: HashSet::new(),
@@ -98,6 +108,12 @@ impl FolderState {
         }
     }
 
+    /// Open the Cmd+P palette, listing every workspace file (honours .gitignore when possible).
+    pub fn open_quick_open(&mut self) {
+        let files = list_workspace_files(&self.root);
+        self.quick_open = Some(QuickOpen { query: String::new(), files, selected: 0, focus_pending: true });
+    }
+
     fn toggle_dir(&mut self, dir: &Path) {
         if self.expanded.contains(dir) {
             self.expanded.remove(dir);
@@ -128,7 +144,7 @@ impl FolderState {
             .unwrap_or_else(|_| path.display().to_string())
     }
 
-    fn request_open_file(&mut self, path: PathBuf) {
+    pub fn request_open_file(&mut self, path: PathBuf) {
         if self.open_file.as_ref().is_some_and(|f| f.path == path) {
             return;
         }
@@ -189,6 +205,190 @@ impl FolderState {
     }
 }
 
+fn list_workspace_files(root: &Path) -> Vec<String> {
+    let out = std::process::Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(["ls-files", "-z", "--cached", "--others", "--exclude-standard"])
+        .output();
+    if let Ok(o) = out {
+        if o.status.success() {
+            let mut files: Vec<String> = o
+                .stdout
+                .split(|b| *b == 0)
+                .filter(|s| !s.is_empty())
+                .map(|s| String::from_utf8_lossy(s).into_owned())
+                .filter(|f| root.join(f).is_file())
+                .collect();
+            files.sort();
+            files.dedup();
+            return files;
+        }
+    }
+    let mut files = Vec::new();
+    walk_files(root, root, &mut files);
+    files.sort();
+    files
+}
+
+fn walk_files(root: &Path, dir: &Path, out: &mut Vec<String>) {
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    for item in rd.flatten() {
+        let name = item.file_name().to_string_lossy().into_owned();
+        if name == ".git" || name == "target" || name == "node_modules" {
+            continue;
+        }
+        let path = item.path();
+        if path.is_dir() {
+            walk_files(root, &path, out);
+        } else if let Ok(rel) = path.strip_prefix(root) {
+            out.push(rel.to_string_lossy().into_owned());
+        }
+    }
+}
+
+/// Subsequence fuzzy score (higher is better); `None` when `query` doesn't match.
+fn fuzzy_score(path: &str, query: &str) -> Option<i64> {
+    let p: Vec<char> = path.to_lowercase().chars().collect();
+    let name_start = path.rfind('/').map_or(0, |i| path[..=i].chars().count());
+    let mut score = 0i64;
+    let mut pi = 0usize;
+    let mut prev: Option<usize> = None;
+    for qc in query.to_lowercase().chars().filter(|c| !c.is_whitespace()) {
+        let idx = (pi..p.len()).find(|&i| p[i] == qc)?;
+        score += 10;
+        if prev.is_some_and(|pv| pv + 1 == idx) {
+            score += 15;
+        }
+        if idx == 0 || matches!(p[idx - 1], '/' | '_' | '-' | '.') {
+            score += 8;
+        }
+        if idx >= name_start {
+            score += 6;
+        }
+        prev = Some(idx);
+        pi = idx + 1;
+    }
+    Some(score - p.len() as i64 / 8)
+}
+
+/// Floating Cmd+P palette. Opens the chosen file in the editor panel.
+pub fn show_quick_open(ctx: &egui::Context, view: &mut RepoView, settings: &mut Settings) {
+    let Some(qo) = view.folder.quick_open.as_mut() else {
+        return;
+    };
+    let mut close = false;
+    let mut chosen: Option<String> = None;
+
+    let q = qo.query.trim().to_string();
+    let mut matches: Vec<(i64, &String)> = if q.is_empty() {
+        qo.files.iter().map(|f| (0, f)).collect()
+    } else {
+        qo.files.iter().filter_map(|f| fuzzy_score(f, &q).map(|s| (s, f))).collect()
+    };
+    if !q.is_empty() {
+        matches.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(b.1)));
+    }
+    matches.truncate(200);
+    if qo.selected >= matches.len() {
+        qo.selected = matches.len().saturating_sub(1);
+    }
+
+    let (down, up, enter, esc) = ctx.input_mut(|i| {
+        (
+            i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown),
+            i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp),
+            i.consume_key(egui::Modifiers::NONE, egui::Key::Enter),
+            i.consume_key(egui::Modifiers::NONE, egui::Key::Escape),
+        )
+    });
+    if down && !matches.is_empty() {
+        qo.selected = (qo.selected + 1) % matches.len();
+    }
+    if up && !matches.is_empty() {
+        qo.selected = (qo.selected + matches.len() - 1) % matches.len();
+    }
+    if esc {
+        close = true;
+    }
+    if enter {
+        chosen = matches.get(qo.selected).map(|(_, f)| (*f).clone());
+    }
+
+    let mut content_size = egui::Vec2::ZERO;
+    egui::Window::new("quick_open")
+        .title_bar(false)
+        .resizable(true)
+        .collapsible(false)
+        .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, 60.0))
+        .default_size(egui::vec2(settings.quick_open_size[0], settings.quick_open_size[1]))
+        .min_size(egui::vec2(360.0, 200.0))
+        .show(ctx, |ui| {
+            content_size = ui.max_rect().size();
+            let resp = ui.add(
+                egui::TextEdit::singleline(&mut qo.query)
+                    .desired_width(f32::INFINITY)
+                    .hint_text("Go to file\u{2026}"),
+            );
+            if qo.focus_pending {
+                resp.request_focus();
+                qo.focus_pending = false;
+            }
+            if resp.changed() {
+                qo.selected = 0;
+            }
+            ui.add_space(4.0);
+            if matches.is_empty() {
+                ui.weak("No matching files");
+            }
+            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                for (i, (_, f)) in matches.iter().enumerate() {
+                    let selected = i == qo.selected;
+                    let name = f.rsplit('/').next().unwrap_or(f);
+                    let dir = f.strip_suffix(name).unwrap_or("").trim_end_matches('/');
+                    let text = if dir.is_empty() {
+                        RichText::new(format!("\u{f15b} {name}"))
+                    } else {
+                        RichText::new(format!("\u{f15b} {name}   {dir}"))
+                    };
+                    let r = ui.selectable_label(selected, text);
+                    if selected && (down || up) {
+                        r.scroll_to_me(None);
+                    }
+                    if r.clicked() {
+                        chosen = Some((*f).clone());
+                    }
+                }
+            });
+        });
+
+    // Remember a manual resize once the drag is finished.
+    let size = [content_size.x.round(), content_size.y.round()];
+    if content_size.x > 0.0 && size != settings.quick_open_size && !ctx.input(|i| i.pointer.any_down()) {
+        settings.quick_open_size = size;
+        settings.save();
+    }
+
+    if let Some(rel) = chosen {
+        let path = view.folder.root.join(&rel);
+        // Reveal the file in the tree.
+        let mut dir = path.parent();
+        while let Some(d) = dir {
+            if d == view.folder.root || !d.starts_with(&view.folder.root) {
+                break;
+            }
+            view.folder.expanded.insert(d.to_path_buf());
+            dir = d.parent();
+        }
+        view.folder.refresh();
+        view.folder.request_open_file(path);
+        close = true;
+    }
+    if close {
+        view.folder.quick_open = None;
+    }
+}
+
 fn read_dir_entries(dir: &Path) -> Result<Vec<FsEntry>, String> {
     let rd = std::fs::read_dir(dir).map_err(|e| format!("Cannot read {}: {e}", dir.display()))?;
     let mut entries = Vec::new();
@@ -233,8 +433,8 @@ pub fn show_tree(
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
         let ws_btn = ui
-            .button("\u{f07c} Open Workspace")
-            .on_hover_text("Open another workspace folder or switch recent repositories");
+            .button("\u{f07c}")
+            .on_hover_text("Open Workspace \u{2014} open another folder or switch recent repositories");
         egui::Popup::menu(&ws_btn).show(|ui| {
             ui.set_width(240.0);
             if ui.button("\u{f07c}  Open Folder\u{2026}").clicked() {
@@ -287,7 +487,10 @@ pub fn show_tree(
             }
         });
 
-        if ui.button("\u{f15b} New File").on_hover_text("Create a new file").clicked() {
+        if ui.button("\u{f002}").on_hover_text("Go to file (\u{2318}P)").clicked() {
+            view.folder.open_quick_open();
+        }
+        if ui.button("+ \u{f15b}").on_hover_text("New File").clicked() {
             let parent = view.folder.target_dir_for_create();
             view.folder.creating = Some(CreatePrompt {
                 is_dir: false,
@@ -297,7 +500,7 @@ pub fn show_tree(
                 focus_pending: true,
             });
         }
-        if ui.button("\u{f07b} New Folder").on_hover_text("Create a new folder").clicked() {
+        if ui.button("+ \u{f07b}").on_hover_text("New Folder").clicked() {
             let parent = view.folder.target_dir_for_create();
             view.folder.creating = Some(CreatePrompt {
                 is_dir: true,

@@ -18,6 +18,11 @@ pub enum Dialog {
         /// Label of the accept button.
         ok: String,
     },
+    /// A checkout was refused because of local changes: rollback, stash and apply, or dismiss.
+    CheckoutChanges {
+        op: Op,
+        details: String,
+    },
     NewBranch {
         start: String,
         start_label: String,
@@ -288,6 +293,39 @@ fn body(ui: &mut egui::Ui, dialog: &mut Dialog) -> Outcome {
             ui.label(text.as_str());
             let op = op.clone();
             close_or(buttons(ui, ok, true, *danger), &|| op.clone())
+        }
+        Dialog::CheckoutChanges { op, details } => {
+            ui.heading("Local changes prevent checkout");
+            ui.label(format!("{}\n\nWhat do you want to do with your changes?", op.title()));
+            if !details.is_empty() {
+                egui::ScrollArea::vertical().max_height(120.0).show(ui, |ui| {
+                    ui.label(RichText::new(details.as_str()).small().monospace().weak());
+                });
+            }
+            ui.add_space(8.0);
+            let mut out = Outcome::Keep;
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 10.0;
+                let red = crate::theme::sys::red(ui.visuals().dark_mode);
+                if ui
+                    .button(RichText::new("Rollback").color(red))
+                    .on_hover_text("Discard all local changes, then checkout")
+                    .clicked()
+                {
+                    out = Outcome::Run(Op::CheckoutWithChanges { checkout: Box::new(op.clone()), rollback: true });
+                }
+                if ui
+                    .button("Force")
+                    .on_hover_text("Stash local changes, checkout, then apply the stash")
+                    .clicked()
+                {
+                    out = Outcome::Run(Op::CheckoutWithChanges { checkout: Box::new(op.clone()), rollback: false });
+                }
+                if ui.button("Dismiss").clicked() {
+                    out = Outcome::Close;
+                }
+            });
+            out
         }
         Dialog::NewBranch {
             start,
