@@ -1,25 +1,32 @@
-//! Title bar + toolbar: two button pills (git actions, views/open/settings).
+//! Unified title bar in three zones:
+//! Context (repository switcher + branch pill) / View (Workspace · Commits · Changes) /
+//! Sync (pull · push · fetch, quick-create "+", settings).
 
 use std::path::PathBuf;
 
-use eframe::egui;
+use eframe::egui::{self, RichText};
 
-use super::widgets::{bar_button, group_frame};
+use super::widgets::{pill_frame, round_button, segmented, sync_button};
 use crate::ops::Op;
 use crate::repo::{RepoView, Tab};
 use crate::settings::Settings;
+use crate::theme::sys;
 use crate::ui::{self, dialogs::Dialog};
 use git_core::ops::PullMode;
+
+/// Toolbar buttons collapse to icons below this window width.
+const COMPACT_WIDTH: f32 = 1100.0;
 
 pub(super) fn show(
     ui: &mut egui::Ui,
     view: &mut RepoView,
-    _settings: &mut Settings,
+    settings: &mut Settings,
     show_sidebar: bool,
     show_settings: &mut bool,
-    _open_request: &mut Option<PathBuf>,
+    open_request: &mut Option<PathBuf>,
 ) {
     let dark = ui.visuals().dark_mode;
+    shortcuts(ui, view);
     egui::Panel::top("toolbar").frame(crate::theme::chrome(dark)).show_separator_line(false).show(ui, |ui| {
         let bar = ui.max_rect();
         let drag = ui.interact(bar, egui::Id::unique("titlebar_drag"), egui::Sense::click_and_drag());
@@ -31,151 +38,290 @@ pub(super) fn show(
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Maximized(!max));
         }
         ui.add_space(6.0);
-        let busy = view.busy.is_some();
-        let (ahead, behind) = view
-            .log
-            .data
-            .as_ref()
-            .and_then(|d| d.refs.current_branch())
-            .map(|b| (b.ahead, b.behind))
-            .unwrap_or((0, 0));
+        let compact = ui.ctx().content_rect().width() < COMPACT_WIDTH;
         ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), 38.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+            let row = ui.max_rect();
             ui.add_space(if show_sidebar { 4.0 } else { 84.0 });
-            ui.spacing_mut().item_spacing.x = 8.0;
-            let dark = ui.visuals().dark_mode;
+            ui.spacing_mut().item_spacing.x = 6.0;
 
-            let changes = view.change_count();
-            let stashes = view.stashes.len();
-            let before = view.tab;
-            for (key, tab) in [
-                (egui::Key::Num1, Tab::Folder),
-                (egui::Key::Num2, Tab::Log),
-                (egui::Key::Num3, Tab::Commit),
-                (egui::Key::Num4, Tab::Stash),
-            ] {
-                if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, key)) {
-                    view.tab = tab;
-                }
-            }
-            let cur = view.tab;
-            let target = {
-                let sel = view.log.inputs.branch.as_deref().filter(|b| *b != "HEAD");
-                view.log.data.as_ref().and_then(|d| {
-                    sel.and_then(|n| d.refs.find_local(n)).or_else(|| d.refs.current_branch()).map(|b| (b.name.clone(), b.is_current))
-                })
-            };
-            let (fetch_r, pull_r, push_r, stash_r, branch_r, rename_r, drop_r) = group_frame(ui, dark, |ui| {
-                let pull_label = if behind > 0 { format!("Pull {behind}") } else { "Pull".to_string() };
-                let push_label = if ahead > 0 { format!("Push {ahead}") } else { "Push".to_string() };
-                (
-                    bar_button(ui, "\u{f381}", "Fetch", false, !busy),
-                    bar_button(ui, "\u{f0ab}", &pull_label, false, !busy),
-                    bar_button(ui, "\u{f0aa}", &push_label, false, !busy),
-                    bar_button(ui, "\u{f187}", "Stash", false, !busy),
-                    bar_button(ui, "\u{f067}", "Branch", false, !busy),
-                    bar_button(ui, "\u{f044}", "Rename", false, !busy && target.is_some())
-                        .on_hover_text("Rename the branch selected in the log filter (default: current)"),
-                    bar_button(ui, "\u{f1f8}", "Drop", false, !busy && target.as_ref().is_some_and(|t| !t.1))
-                        .on_hover_text("Delete the branch selected in the log filter (the current branch can't be deleted)"),
-                )
-            });
-            if branch_r.clicked() {
-                let head = view.log.data.as_ref().and_then(|d| d.refs.head.branch_name().map(str::to_string)).unwrap_or_else(|| "HEAD".into());
-                view.dialog = Some(Dialog::NewBranch {
-                    start: "HEAD".into(),
-                    start_label: head,
-                    name: String::new(),
-                    checkout: true,
-                });
-            }
-            if let Some((name, _)) = &target {
-                if rename_r.clicked() {
-                    view.dialog = Some(Dialog::RenameBranch { old: name.clone(), name: name.clone() });
-                }
-                if drop_r.clicked() {
-                    view.dialog = Some(Dialog::Confirm {
-                        title: "Delete Branch".into(),
-                        text: format!("Delete local branch '{name}'? Unmerged commits are refused unless you force-delete."),
-                        op: Op::DeleteBranch { name: name.clone(), force: false },
-                        danger: true,
-                        ok: "OK".into(),
-                    });
-                }
-            }
-            if fetch_r.clicked() {
-                view.run(Op::Fetch);
-            }
-            egui::Popup::menu(&pull_r).show(|ui| {
-                for (label, mode) in [
-                    ("Pull (merge)", PullMode::Merge),
-                    ("Pull (rebase)", PullMode::Rebase),
-                    ("Pull (fast-forward only)", PullMode::FastForwardOnly),
-                ] {
-                    if ui.button(label).clicked() {
-                        view.run(Op::Pull(mode));
-                        ui.close();
-                    }
-                }
-            });
-            if push_r.clicked() {
-                match ui::dialogs::push_dialog(view) {
-                    Some(d) => view.dialog = Some(d),
-                    None => view.notify(false, "Nothing to push: no current branch or no remotes".into()),
-                }
-            }
-            if stash_r.clicked() {
-                view.dialog = Some(Dialog::Stash {
-                    message: String::new(),
-                    untracked: false,
-                    keep_index: false,
-                });
-            }
+            // Zone 1: context.
+            repo_switcher(ui, view, settings, open_request);
+            ui.label(RichText::new("/").weak());
+            branch_pill(ui, view);
 
+            // Zone 2: view switcher, centered on the bar.
+            view_switcher(ui, view, row);
+
+            // Zone 3: sync, create, settings.
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.add_space(8.0);
                 ui.add_space(6.0);
-                let (set_r, st, lc, ac, folder_r) = group_frame(ui, dark, |ui| {
-                    let lc_label = if changes > 0 { format!("Changes {changes}") } else { "Changes".to_string() };
-                    let st_label = if stashes > 0 { format!("Stashes {stashes}") } else { "Stashes".to_string() };
-                    (
-                        // This pill lives in a right-to-left row, so buttons are added in reverse.
-                        bar_button(ui, "\u{f013}", "", false, true).on_hover_text("Settings (\u{2318},)"),
-                        bar_button(ui, "\u{f187}", &st_label, cur == Tab::Stash, true).on_hover_text("Stashes (\u{2318}4)"),
-                        bar_button(ui, "\u{f15c}", &lc_label, cur == Tab::Commit, true).on_hover_text("Changes (\u{2318}3)"),
-                        bar_button(ui, "\u{f1da}", "Commits", cur == Tab::Log, true).on_hover_text("Commits (\u{2318}2)"),
-                        bar_button(ui, "\u{f07c}", "Workspace", cur == Tab::Folder, true).on_hover_text("Workspace (\u{2318}1)"),
-                    )
-                });
-                if set_r.clicked() {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                if round_button(ui, "\u{f013}", false).on_hover_text("Settings (\u{2318},)").clicked() {
                     *show_settings = true;
                 }
-                if folder_r.clicked() {
-                    view.tab = Tab::Folder;
-                }
-                if lc.clicked() {
-                    view.tab = Tab::Commit;
-                }
-                if ac.clicked() {
-                    view.tab = Tab::Log;
-                }
-                if st.clicked() {
-                    view.tab = Tab::Stash;
-                }
-                if before != view.tab {
-                    view.diff = None;
-                    view.commit_selection = None;
-                    if view.tab == Tab::Commit {
-                        view.jobs.load_status();
-                    } else if view.tab == Tab::Folder {
-                        view.folder.ensure_loaded();
-                    }
-                }
-
-                if let Some(b) = &view.busy {
-                    ui.spinner().on_hover_text(format!("{b}\n{}", view.progress));
-                }
+                quick_create(ui, view);
+                sync_cluster(ui, view, compact);
             });
         });
         ui.add_space(7.0);
+    });
+}
+
+/// Global shortcuts owned by the toolbar.
+fn shortcuts(ui: &mut egui::Ui, view: &mut RepoView) {
+    for (key, tab) in [(egui::Key::Num1, Tab::Folder), (egui::Key::Num2, Tab::Log), (egui::Key::Num3, Tab::Commit)] {
+        if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, key)) {
+            ui::switch_tab(view, tab);
+        }
+    }
+    if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Num4)) {
+        ui.ctx().data_mut(|d| d.insert_temp(ui::stash_sidebar::reveal_id(), true));
+    }
+    let busy = view.busy.is_some();
+    if ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::B)) && view.dialog.is_none() {
+        view.dialog = Some(new_branch_dialog(view));
+    }
+    let cmd_shift = egui::Modifiers::COMMAND | egui::Modifiers::SHIFT;
+    if ui.input_mut(|i| i.consume_key(cmd_shift, egui::Key::S)) && view.dialog.is_none() && !busy {
+        view.dialog = Some(stash_dialog());
+    }
+}
+
+fn new_branch_dialog(view: &RepoView) -> Dialog {
+    let head = view
+        .log
+        .data
+        .as_ref()
+        .and_then(|d| d.refs.head.branch_name().map(str::to_string))
+        .unwrap_or_else(|| "HEAD".into());
+    Dialog::NewBranch { start: "HEAD".into(), start_label: head, name: String::new(), checkout: true }
+}
+
+fn stash_dialog() -> Dialog {
+    Dialog::Stash { message: String::new(), untracked: false, keep_index: false }
+}
+
+/// Folder icon + repository name; the popover lists recent repositories.
+fn repo_switcher(ui: &mut egui::Ui, view: &mut RepoView, settings: &mut Settings, open_request: &mut Option<PathBuf>) {
+    let weak = ui.visuals().weak_text_color();
+    let mut job = egui::text::LayoutJob::default();
+    job.append("\u{f07b}  ", 0.0, egui::TextFormat::simple(egui::FontId::proportional(12.0), weak));
+    let name: String = if view.name.chars().count() > 28 { format!("{}…", view.name.chars().take(27).collect::<String>()) } else { view.name.clone() };
+    job.append(&name, 0.0, egui::TextFormat::simple(egui::FontId::proportional(13.5), ui.visuals().strong_text_color()));
+    job.append("  \u{f078}", 0.0, egui::TextFormat::simple(egui::FontId::proportional(9.0), weak));
+    let resp = ui
+        .add(egui::Button::new(job).frame_when_inactive(false).corner_radius(8.0).min_size(egui::vec2(0.0, 28.0)))
+        .on_hover_text(format!("{}\nSwitch repository", view.root));
+    egui::Popup::menu(&resp).show(|ui| {
+        ui.set_min_width(260.0);
+        ui.label(ui::branch_tree::section_title(ui, "Recent repositories", settings.recent.len()));
+        ui.add_space(2.0);
+        for root in settings.recent.clone().iter().take(10) {
+            let path = std::path::Path::new(root);
+            let short = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| root.clone());
+            let current = *root == view.root;
+            let mut job = egui::text::LayoutJob::default();
+            let strong = ui.visuals().strong_text_color();
+            job.append(&short, 0.0, egui::TextFormat::simple(egui::FontId::proportional(13.0), strong));
+            if current {
+                job.append("  \u{f00c}", 0.0, egui::TextFormat::simple(egui::FontId::proportional(11.0), sys::blue(ui.visuals().dark_mode)));
+            }
+            job.append(&format!("\n{}", tilde(root)), 0.0, egui::TextFormat::simple(egui::FontId::monospace(10.5), ui.visuals().weak_text_color()));
+            if ui.add(egui::Button::selectable(current, job)).clicked() {
+                if !current {
+                    *open_request = Some(PathBuf::from(root));
+                }
+                ui.close();
+            }
+        }
+        ui.separator();
+        if ui.button("\u{f067}  Open Local Repository\u{2026}").clicked() {
+            if let Some(p) = rfd::FileDialog::new().pick_folder() {
+                *open_request = Some(p);
+            }
+            ui.close();
+        }
+    });
+}
+
+/// `/Users/me/x` → `~/x`.
+fn tilde(path: &str) -> String {
+    match directories::UserDirs::new().map(|d| d.home_dir().display().to_string()) {
+        Some(home) if path.starts_with(&home) => format!("~{}", &path[home.len()..]),
+        _ => path.to_string(),
+    }
+}
+
+/// Current branch pill; the popover filters and checks out local branches.
+fn branch_pill(ui: &mut egui::Ui, view: &mut RepoView) {
+    let dark = ui.visuals().dark_mode;
+    let Some(data) = view.log.data.as_ref() else { return };
+    let label = match &data.refs.head {
+        git_core::refs::Head::Detached { hash } => format!("detached {}", &hash[..8.min(hash.len())]),
+        h => h.branch_name().unwrap_or("HEAD").to_string(),
+    };
+    let mut job = egui::text::LayoutJob::default();
+    job.append("\u{f126} ", 0.0, egui::TextFormat::simple(egui::FontId::proportional(11.5), sys::green(dark)));
+    job.append(&label, 0.0, egui::TextFormat::simple(egui::FontId::monospace(12.0), ui.visuals().strong_text_color()));
+    job.append("  \u{f078}", 0.0, egui::TextFormat::simple(egui::FontId::proportional(8.5), ui.visuals().weak_text_color()));
+    let resp = ui
+        .add(
+            egui::Button::new(job)
+                .fill(crate::theme::pill_bg(dark))
+                .stroke(egui::Stroke::new(1.0, crate::theme::border(dark)))
+                .corner_radius(255.0)
+                .min_size(egui::vec2(0.0, 24.0)),
+        )
+        .on_hover_text("Switch branch");
+    let branches: Vec<(String, bool)> = data.refs.local.iter().map(|b| (b.name.clone(), b.is_current)).collect();
+    let filter_id = egui::Id::unique("branch_pill_filter");
+    let mut op: Option<Op> = None;
+    let mut dialog: Option<Dialog> = None;
+    egui::Popup::menu(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+        ui.set_min_width(250.0);
+        let mut filter: String = ui.ctx().data(|d| d.get_temp(filter_id)).unwrap_or_default();
+        let field = ui.add(egui::TextEdit::singleline(&mut filter).hint_text("Filter branches").desired_width(f32::INFINITY));
+        if !field.has_focus() && filter.is_empty() {
+            field.request_focus();
+        }
+        ui.ctx().data_mut(|d| d.insert_temp(filter_id, filter.clone()));
+        ui.add_space(2.0);
+        ui.label(ui::branch_tree::section_title(ui, "Switch branch", branches.len()));
+        let needle = filter.trim().to_lowercase();
+        egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
+            for (name, current) in branches.iter().filter(|(n, _)| n.to_lowercase().contains(&needle)) {
+                let mut job = egui::text::LayoutJob::default();
+                job.append(name, 0.0, egui::TextFormat::simple(egui::FontId::monospace(12.0), ui.visuals().text_color()));
+                if name == "main" || name == "master" {
+                    job.append("  default", 0.0, egui::TextFormat::simple(egui::FontId::proportional(10.5), sys::green(dark)));
+                }
+                let r = ui.add(egui::Button::selectable(*current, job).min_size(egui::vec2(ui.available_width(), 0.0)));
+                if r.clicked() && !*current {
+                    op = Some(Op::Checkout(name.clone()));
+                    ui.close();
+                }
+                r.context_menu(|ui| {
+                    if ui.button("Rename\u{2026}").clicked() {
+                        dialog = Some(Dialog::RenameBranch { old: name.clone(), name: name.clone() });
+                        ui.close();
+                    }
+                    if ui.add_enabled(!*current, egui::Button::new("Delete\u{2026}")).clicked() {
+                        dialog = Some(Dialog::Confirm {
+                            title: "Delete Branch".into(),
+                            text: format!("Delete local branch '{name}'? Unmerged commits are refused unless you force-delete."),
+                            op: Op::DeleteBranch { name: name.clone(), force: false },
+                            danger: true,
+                            ok: "OK".into(),
+                        });
+                        ui.close();
+                    }
+                });
+            }
+        });
+        ui.separator();
+        if ui.button(RichText::new("\u{f067}  Create New Branch\u{2026}").color(sys::blue(dark))).clicked() {
+            dialog = Some(Dialog::NewBranch { start: "HEAD".into(), start_label: label.clone(), name: String::new(), checkout: true });
+            ui.close();
+        }
+    });
+    if !egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp)) {
+        ui.ctx().data_mut(|d| d.remove::<String>(filter_id));
+    }
+    if let Some(d) = dialog {
+        view.dialog = Some(d);
+    }
+    if let Some(o) = op {
+        view.run(o);
+    }
+}
+
+/// Text-only segmented control centered on the title bar.
+fn view_switcher(ui: &mut egui::Ui, view: &mut RepoView, row: egui::Rect) {
+    let changes = view.change_count();
+    let tabs = [(Tab::Folder, "Workspace", 0, "\u{2318}1"), (Tab::Log, "Commits", 0, "\u{2318}2"), (Tab::Commit, "Changes", changes, "\u{2318}3")];
+    let items: Vec<(&str, usize, bool, &str)> = tabs.iter().map(|(t, l, n, k)| (*l, *n, view.tab == *t, *k)).collect();
+    if let Some(i) = segmented(ui, row.center().x, row.center().y, &items) {
+        ui::switch_tab(view, tabs[i].0);
+    }
+}
+
+/// Pull / Push / Fetch in one pill, with incoming and outgoing counts.
+fn sync_cluster(ui: &mut egui::Ui, view: &mut RepoView, compact: bool) {
+    let dark = ui.visuals().dark_mode;
+    let busy = view.busy.is_some();
+    let (ahead, behind, upstream) = view
+        .log
+        .data
+        .as_ref()
+        .and_then(|d| d.refs.current_branch())
+        .map(|b| (b.ahead, b.behind, b.upstream.clone()))
+        .unwrap_or((0, 0, None));
+    let up = upstream.unwrap_or_else(|| "upstream".into());
+    // Right-to-left layout: the pill's buttons are added last to first.
+    pill_frame(ui, |ui| {
+        let fetch = if busy {
+            let r = ui.add(egui::Spinner::new().size(14.0));
+            ui.add_space(4.0);
+            r.on_hover_text(format!("{}\n{}", view.busy.clone().unwrap_or_default(), view.progress))
+        } else {
+            sync_button(ui, "\u{f021}", if compact { "" } else { "Fetch" }, 0, sys::gray(dark), true).on_hover_text("Fetch remote refs")
+        };
+        separator(ui);
+        let push = sync_button(ui, "\u{2191}", if compact { "" } else { "Push" }, ahead as usize, sys::green(dark), !busy)
+            .on_hover_text(format!("Push {ahead} outgoing commit{} to {up}", if ahead == 1 { "" } else { "s" }));
+        separator(ui);
+        let pull = sync_button(ui, "\u{2193}", if compact { "" } else { "Pull" }, behind as usize, sys::teal(dark), !busy)
+            .on_hover_text(format!("Pull {behind} incoming commit{} from {up}", if behind == 1 { "" } else { "s" }));
+        if fetch.clicked() && !busy {
+            view.run(Op::Fetch);
+        }
+        if push.clicked() {
+            ui::request_push(view);
+        }
+        egui::Popup::menu(&pull).show(|ui| {
+            for (label, mode) in [
+                ("Pull (merge)", PullMode::Merge),
+                ("Pull (rebase)", PullMode::Rebase),
+                ("Pull (fast-forward only)", PullMode::FastForwardOnly),
+            ] {
+                if ui.button(label).clicked() {
+                    view.run(Op::Pull(mode));
+                    ui.close();
+                }
+            }
+        });
+    });
+}
+
+fn separator(ui: &mut egui::Ui) {
+    let (r, _) = ui.allocate_exact_size(egui::vec2(1.0, 14.0), egui::Sense::hover());
+    ui.painter().rect_filled(r, 0.0, crate::theme::border(ui.visuals().dark_mode));
+}
+
+/// Round "+" button: New Branch / Stash Changes.
+fn quick_create(ui: &mut egui::Ui, view: &mut RepoView) {
+    let busy = view.busy.is_some();
+    let r = round_button(ui, "\u{f067}", true).on_hover_text("Create branch or stash changes");
+    egui::Popup::menu(&r).show(|ui| {
+        ui.set_min_width(200.0);
+        let dark = ui.visuals().dark_mode;
+        let text_c = ui.visuals().text_color();
+        let item = |icon: &str, c: egui::Color32, text: &str| {
+            let mut job = egui::text::LayoutJob::default();
+            job.append(&format!("{icon}  "), 0.0, egui::TextFormat::simple(egui::FontId::proportional(12.0), c));
+            job.append(text, 0.0, egui::TextFormat::simple(egui::FontId::proportional(13.0), text_c));
+            job
+        };
+        if ui.add(egui::Button::new(item("\u{f126}", sys::green(dark), "New Branch\u{2026}")).shortcut_text("\u{2318}B")).clicked() {
+            view.dialog = Some(new_branch_dialog(view));
+            ui.close();
+        }
+        if ui
+            .add_enabled(!busy, egui::Button::new(item("\u{f187}", sys::orange(dark), "Stash Changes\u{2026}")).shortcut_text("\u{2318}\u{21e7}S"))
+            .clicked()
+        {
+            view.dialog = Some(stash_dialog());
+            ui.close();
+        }
     });
 }

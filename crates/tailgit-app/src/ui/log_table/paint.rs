@@ -209,3 +209,14 @@ fn paint_pill(p: &egui::Painter, pos: Pos2, label: &git_core::refs::RefLabel, da
     p.galley(r.min + Vec2::new(7.0, 1.5), g, fg);
     size.x
 }
+
+/// Small green "↑" pill for a commit that is not on the upstream yet; returns its width.
+pub(super) fn paint_unpushed(p: &egui::Painter, x: f32, cy: f32, dark: bool) -> f32 {
+    let c = crate::theme::sys::green(dark);
+    let g = p.layout_no_wrap("\u{2191}".to_string(), FontId::proportional(11.5), c);
+    let size = Vec2::new(g.size().x + 10.0, 16.0);
+    let r = Rect::from_min_size(Pos2::new(x, cy - size.y / 2.0), size);
+    p.rect_filled(r, 5.0, c.gamma_multiply(0.18));
+    p.galley(Pos2::new(r.center().x - g.size().x / 2.0, r.center().y - g.size().y / 2.0), g, c);
+    size.x
+}

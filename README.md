@@ -15,7 +15,7 @@ and `.gitconfig` behave exactly as they do in the terminal.
 - **Branch sidebar** with local, remote and tag trees, favorites and ahead/behind counts.
 - **Staging area** that stages single change blocks or single lines.
 - **Three-way merge window** for resolving conflicts, modeled on IntelliJ's.
-- **Everyday Git** in one toolbar: fetch, pull, push, stash, branch, rename and drop.
+- **Unified title bar**: repository and branch switchers, view tabs, and pull / push / fetch with counts.
 
 ## Getting started
 
@@ -41,10 +41,26 @@ The script builds `TailGIT.app` with its icon, signs it ad hoc, and installs it 
 
 ### Toolbar
 
-The left group holds the Git actions: **Fetch**, **Pull** (merge, rebase or fast-forward
-only), **Push**, **Stash**, **Branch**, **Rename** and **Drop**. Pull and Push show how many
-commits are waiting. The right group switches between the **Commits**, **Changes** and
-**Stashes** views and holds **Open** (folder picker and recent repositories) and Settings.
+The title bar has three zones:
+
+- **Context** (left): the repository switcher (recent repositories and **Open Local
+  Repository…**) and the current-branch pill, which filters and checks out local branches,
+  creates a new one, and offers Rename and Delete from each row's context menu.
+- **View** (center): **Workspace**, **Commits** and **Changes** (with the number of changed
+  files), on `⌘1`–`⌘3`.
+- **Sync** (right): **Pull** (merge, rebase or fast-forward only) and **Push** with their
+  incoming and outgoing counts, **Fetch**, a **+** menu for **New Branch** (`⌘B`) and
+  **Stash Changes** (`⌘⇧S`), and Settings (`⌘,`).
+
+Operation results also appear as toasts in the bottom-right corner.
+
+### Workspace
+
+With no file open, the Workspace view shows an overview: how far the branch is ahead of and
+behind its upstream, cards for uncommitted changes (with insertions and deletions), outgoing
+and incoming commits with Push, Pull and Fetch buttons, when the remote was last fetched, and
+the changed files. The file tree stays on the right; opening a file shows the editor, and
+**Overview** returns to the summary.
 
 ### Commit log
 
@@ -64,7 +80,10 @@ commits are waiting. The right group switches between the **Commits**, **Changes
 
 ### Branches
 
-- Sidebar tree with HEAD, Local, Remote (one group per remote) and Tags. Names are split
+- Sidebar tree with HEAD, Local, Remote (one group per remote) and Tags, with a collapsible
+  **Stashes** section at the bottom (`⌘4`): hover a stash for **Apply** and **Drop**, click it
+  to see its files and diffs, or right-click for Pop and Unstash as Branch.
+- Commits not yet pushed to the upstream are marked with a green **↑**. Names are split
   into folders on `/`.
 - The current branch and favorites come first, and each branch shows ahead/behind counts.
   Search by branch or tag name.

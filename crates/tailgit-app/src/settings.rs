@@ -71,6 +71,9 @@ pub struct Settings {
     /// Details pane visibility (status bar toggle).
     #[serde(default = "yes")]
     pub show_details: bool,
+    /// Sidebar Stashes section collapsed.
+    #[serde(default)]
+    pub stashes_collapsed: bool,
     /// Go to file (Cmd+P) palette size, kept after the user resizes it.
     #[serde(default = "default_quick_open_size")]
     pub quick_open_size: [f32; 2],

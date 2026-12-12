@@ -731,6 +731,9 @@ pub fn show_editor(ui: &mut egui::Ui, view: &mut RepoView) {
     let mut do_close = false;
 
     ui.horizontal(|ui| {
+        if ui.button("\u{f060} Overview").on_hover_text("Close the file and show the workspace overview").clicked() {
+            do_close = true;
+        }
         ui.label(RichText::new(format!("\u{f15b} {rel_path}")).strong());
         if is_dirty {
             ui.label(RichText::new("● Modified").small().color(crate::theme::sys::orange(dark)));

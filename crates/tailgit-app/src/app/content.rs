@@ -182,7 +182,13 @@ pub(super) fn tab_panels(
                 let r = out.response.rect;
                 grip(ui, egui::pos2(r.left(), r.center().y), true, dark);
             }
-            egui::CentralPanel::default().frame(isl((3, 3, 0, 3))).show(ui, |ui| ui::folder_panel::show_editor(ui, view));
+            egui::CentralPanel::default().frame(isl((3, 3, 0, 3))).show(ui, |ui| {
+                if view.folder.open_file.is_none() {
+                    ui::overview::show(ui, view);
+                } else {
+                    ui::folder_panel::show_editor(ui, view);
+                }
+            });
         }
     }
 }

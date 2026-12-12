@@ -9,7 +9,7 @@ use git_core::ops::ResetMode;
 use git_core::refs::{Branch, RefKind};
 
 use crate::ops::Op;
-use crate::repo::RepoView;
+use crate::repo::{RepoView, Tab};
 use crate::settings::Settings;
 use crate::ui::dialogs::{self, Dialog};
 
@@ -171,7 +171,7 @@ pub fn show(ui: &mut egui::Ui, view: &mut RepoView, settings: &mut Settings) {
                 actions.push(Action::Filter(if head_sel { None } else { Some("HEAD".into()) }));
             }
             group(ui, "Local", "grp_local", local, &search, &ctx, &mut actions);
-            egui::CollapsingHeader::new("Remote")
+            egui::CollapsingHeader::new(section_title(ui, "Remote", remote_names.len()))
                 .id_salt("grp_remote")
                 .default_open(true)
                 .show(ui, |ui| {
@@ -183,6 +183,12 @@ pub fn show(ui: &mut egui::Ui, view: &mut RepoView, settings: &mut Settings) {
         });
 
     for a in actions {
+        // Selecting a branch/tag/HEAD always brings the Commits view to the center.
+        if matches!(a, Action::Filter(_) | Action::Click { .. }) && view.tab != Tab::Log {
+            view.tab = Tab::Log;
+            view.diff = None;
+            view.commit_selection = None;
+        }
         match a {
             Action::Filter(f) => {
                 view.close_split();
@@ -226,6 +232,18 @@ struct Ctx<'a> {
     remote_names: &'a [String],
 }
 
+/// Uppercase section header with its count (prototype sidebar style).
+pub fn section_title(ui: &egui::Ui, title: &str, count: usize) -> egui::text::LayoutJob {
+    let weak = ui.visuals().weak_text_color();
+    let mut job = egui::text::LayoutJob::default();
+    let font = egui::FontId::proportional(11.0);
+    let mut fmt = egui::TextFormat::simple(font.clone(), weak);
+    fmt.extra_letter_spacing = 0.6;
+    job.append(&title.to_uppercase(), 0.0, fmt);
+    job.append(&format!("  {count}"), 0.0, egui::TextFormat::simple(font, weak.gamma_multiply(0.7)));
+    job
+}
+
 fn group(
     ui: &mut egui::Ui,
     title: &str,
@@ -235,7 +253,7 @@ fn group(
     ctx: &Ctx,
     actions: &mut Vec<Action>,
 ) {
-    let header = egui::CollapsingHeader::new(format!("{title}  ({})", items.len()))
+    let header = egui::CollapsingHeader::new(section_title(ui, title, items.len()))
         .id_salt(id)
         .default_open(title != "Tags");
     if !search.is_empty() {

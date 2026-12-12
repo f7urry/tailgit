@@ -165,6 +165,9 @@ impl eframe::App for TailApp {
         ui::folder_panel::show_quick_open(&ctx, view, settings);
         ui::conflicts::show(&ctx, view, settings);
         ui::dialogs::show(&ctx, view);
+        // Toasts float above the status bar (left untouched) and the output panel.
+        let inset = if view.show_output { 230.0 } else { 44.0 };
+        ui::toast::show(&ctx, &mut view.toasts, inset);
 
         if view.needs_repaint_soon() || view.busy.is_some() || view.log.loading {
             ctx.request_repaint_after(std::time::Duration::from_millis(250));

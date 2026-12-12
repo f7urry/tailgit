@@ -9,7 +9,7 @@ use super::columns::{col_layout, label_prefs};
 use super::header::{header, Columns};
 use super::menus::{multi_menu, row_menu};
 use crate::ui::dialogs::{self, Dialog};
-use super::paint::{paint_graph, paint_pills, paint_subject_and_labels};
+use super::paint::{paint_graph, paint_pills, paint_subject_and_labels, paint_unpushed};
 use super::{RowAction, LABEL_LINE_H, ROW_H};
 use crate::repo::RepoView;
 use crate::settings::LabelPosition;
@@ -70,6 +70,8 @@ pub fn table(ui: &mut egui::Ui, view: &mut RepoView) {
         columns,
         label_pos,
         dark: ui.visuals().dark_mode,
+        unpushed: &data.unpushed,
+        upstream: data.refs.current_branch().and_then(|b| b.upstream.clone()),
     };
     let multi = &view.log.multi;
     let mut visible = 0..0;
@@ -150,6 +152,9 @@ struct RowCtx<'a> {
     columns: Columns,
     label_pos: LabelPosition,
     dark: bool,
+    /// Commits not yet on the current branch's upstream.
+    unpushed: &'a std::collections::HashSet<String>,
+    upstream: Option<String>,
 }
 
 /// Top offset of every row plus the total height as the last entry.
@@ -254,7 +259,10 @@ fn paint_cells(ui: &egui::Ui, ctx: &RowCtx, r: &RowData) {
     let sc = cell(0);
     let is_head = ctx.head_hash.as_deref() == Some(c.hash.as_str());
     let graph_w = paint_graph(&painter, Rect::from_min_max(sc.min, rect.right_bottom()), cy, r.graph, is_head, is_merge, dark);
-    let subject_left = sc.left() + graph_w + 4.0;
+    let mut subject_left = sc.left() + graph_w + 4.0;
+    if ctx.unpushed.contains(&c.hash) {
+        subject_left += paint_unpushed(&ui.painter_at(sc), subject_left + 2.0, cy, dark) + 6.0;
+    }
     let subject_rect = Rect::from_min_max(
         Pos2::new(subject_left, rect.top()),
         Pos2::new((sc.right() - 8.0).max(subject_left), rect.bottom()),
@@ -286,6 +294,11 @@ fn paint_cells(ui: &egui::Ui, ctx: &RowCtx, r: &RowData) {
 /// Click selection, hover tooltip and the context menu.
 fn handle_interaction(ui: &egui::Ui, ctx: &RowCtx, r: &RowData, resp: egui::Response, actions: &mut Vec<RowAction>) {
     let (i, c) = (r.i, r.c);
+    let resp = if ctx.unpushed.contains(&c.hash) {
+        resp.on_hover_text(format!("Not pushed to {}", ctx.upstream.as_deref().unwrap_or("upstream")))
+    } else {
+        resp
+    };
     if resp.clicked() {
         let m = ui.input(|i| i.modifiers);
         actions.push(if m.shift {

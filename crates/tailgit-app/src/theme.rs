@@ -167,16 +167,17 @@ fn style(dark: bool, size: f32) -> egui::Style {
 fn visuals(dark: bool) -> Visuals {
     let mut v = if dark { Visuals::dark() } else { Visuals::light() };
     let gray = |g: u8| Color32::from_gray(g);
+    let rgb = Color32::from_rgb;
     let accent = sys::blue(dark);
 
     // Semantic backgrounds: windowBackground / controlBackground / textBackground.
     let (window_bg, panel_bg, content_bg, control, control_hover, control_press) = if dark {
-        (gray(36), gray(30), gray(30), gray(64), gray(76), gray(88))
+        (rgb(30, 30, 33), rgb(20, 20, 20), rgb(20, 20, 22), rgb(40, 40, 44), rgb(42, 42, 47), rgb(50, 50, 56))
     } else {
         (gray(246), gray(236), Color32::WHITE, Color32::WHITE, gray(246), gray(228))
     };
     let label = if dark { Color32::from_white_alpha(217) } else { Color32::from_black_alpha(217) };
-    let separator = if dark { Color32::from_white_alpha(28) } else { Color32::from_black_alpha(26) };
+    let separator = if dark { rgb(47, 47, 52) } else { Color32::from_black_alpha(26) };
     let control_border = if dark { Color32::from_white_alpha(20) } else { Color32::from_black_alpha(38) };
 
     v.panel_fill = panel_bg;
@@ -184,7 +185,7 @@ fn visuals(dark: bool) -> Visuals {
     v.extreme_bg_color = content_bg;
     v.text_edit_bg_color = Some(content_bg);
     v.faint_bg_color = if dark { Color32::from_white_alpha(6) } else { Color32::from_black_alpha(8) };
-    v.code_bg_color = if dark { gray(44) } else { gray(240) };
+    v.code_bg_color = if dark { rgb(36, 36, 39) } else { gray(240) };
     v.hyperlink_color = accent;
     v.warn_fg_color = sys::orange(dark);
     v.error_fg_color = sys::red(dark);
@@ -198,8 +199,8 @@ fn visuals(dark: bool) -> Visuals {
     v.selection.stroke = Stroke::new(1.0, if dark { Color32::WHITE } else { accent });
 
     // Windows, popovers and menus: rounded, translucent-feeling, soft shadow.
-    v.window_corner_radius = CornerRadius::same(10);
-    v.menu_corner_radius = CornerRadius::same(8);
+    v.window_corner_radius = CornerRadius::same(14);
+    v.menu_corner_radius = CornerRadius::same(12);
     v.window_stroke = Stroke::new(1.0, separator);
     let shadow_alpha = if dark { 110 } else { 45 };
     v.window_shadow = Shadow { offset: [0, 8], blur: 28, spread: 0, color: Color32::from_black_alpha(shadow_alpha) };
@@ -241,12 +242,37 @@ fn visuals(dark: bool) -> Visuals {
 
 /// Window background showing between islands.
 pub fn gap_color(dark: bool) -> Color32 {
-    if dark { Color32::from_gray(22) } else { Color32::from_gray(232) }
+    if dark { Color32::from_rgb(20, 20, 20) } else { Color32::from_gray(236) }
 }
 
 /// Fill of an island (rounded content card).
 pub fn island_color(dark: bool) -> Color32 {
-    if dark { Color32::from_gray(36) } else { Color32::WHITE }
+    if dark { Color32::from_rgb(28, 28, 30) } else { Color32::WHITE }
+}
+
+/// Raised surface inside an island (cards, chips).
+pub fn elevated(dark: bool) -> Color32 {
+    if dark { Color32::from_rgb(36, 36, 39) } else { Color32::from_gray(246) }
+}
+
+/// Background of toolbar pills (segmented control, sync cluster).
+pub fn pill_bg(dark: bool) -> Color32 {
+    if dark { Color32::from_rgb(30, 30, 33) } else { Color32::from_black_alpha(14) }
+}
+
+/// Selected segment / pressed pill button.
+pub fn pill_active(dark: bool) -> Color32 {
+    if dark { Color32::from_rgb(46, 46, 51) } else { Color32::WHITE }
+}
+
+/// Hovered pill button.
+pub fn pill_hover(dark: bool) -> Color32 {
+    if dark { Color32::from_rgb(42, 42, 47) } else { Color32::from_black_alpha(12) }
+}
+
+/// Hairline border around pills and cards.
+pub fn border(dark: bool) -> Color32 {
+    if dark { Color32::from_rgb(42, 42, 45) } else { Color32::from_black_alpha(22) }
 }
 
 /// Borderless rounded card with a gap around it (IntelliJ "islands" layout).

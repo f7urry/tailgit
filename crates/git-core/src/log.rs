@@ -229,6 +229,14 @@ fn regex_escape(s: &str) -> String {
     out
 }
 
+/// Hashes of commits on HEAD that are not on its upstream (`@{upstream}..HEAD`).
+/// Empty when there is no upstream.
+pub fn unpushed(git: &Git) -> std::collections::HashSet<String> {
+    git.read(&["rev-list", "@{upstream}..HEAD"])
+        .map(|t| t.lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_string).collect())
+        .unwrap_or_default()
+}
+
 /// Loads the commit log for the given filter.
 pub fn read_log(git: &Git, filter: &LogFilter) -> Result<Vec<Commit>> {
     let hash_words = filter.hash_words();

@@ -513,3 +513,47 @@ fn squash_commits_combines_non_adjacent_selection() {
     assert!(msg.contains("B") && msg.contains("D"));
     assert!(dir.path().join("d.txt").exists());
 }
+
+#[test]
+fn unpushed_shortstat_and_fetch_time() {
+    let remote_dir = tempfile::tempdir().unwrap();
+    let remote = init(remote_dir.path());
+    commit_file(&remote, "a.txt", "one\n", "first");
+
+    let dir = tempfile::tempdir().unwrap();
+    let ok = Command::new("git")
+        .args(["clone", "-q", remote_dir.path().to_str().unwrap(), "."])
+        .current_dir(dir.path())
+        .status()
+        .unwrap()
+        .success();
+    assert!(ok);
+    let git = Git::open(dir.path()).unwrap();
+    git.write(&["config", "user.name", "Tester"]).unwrap();
+    git.write(&["config", "user.email", "t@example.com"]).unwrap();
+    git.write(&["config", "commit.gpgsign", "false"]).unwrap();
+
+    assert!(log::unpushed(&git).is_empty());
+    commit_file(&git, "b.txt", "two\n", "second");
+    let head = git.read(&["rev-parse", "HEAD"]).unwrap().trim().to_string();
+    let un = log::unpushed(&git);
+    assert_eq!(un.len(), 1);
+    assert!(un.contains(&head));
+
+    assert_eq!(status::diff_shortstat(&git).unwrap(), status::ShortStat::default());
+    write(&git, "a.txt", "one\nmore\n");
+    let st = status::diff_shortstat(&git).unwrap();
+    assert_eq!((st.files, st.insertions, st.deletions), (1, 1, 0));
+
+    git.write(&["fetch", "-q"]).unwrap();
+    assert!(status::last_fetch_time(&git).is_some());
+}
+
+#[test]
+fn unpushed_without_upstream_is_empty() {
+    let dir = tempfile::tempdir().unwrap();
+    let git = init(dir.path());
+    commit_file(&git, "a.txt", "x\n", "first");
+    assert!(log::unpushed(&git).is_empty());
+    assert!(status::last_fetch_time(&git).is_none());
+}

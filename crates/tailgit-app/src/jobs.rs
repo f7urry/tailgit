@@ -24,6 +24,8 @@ pub struct LogData {
     pub graph: Graph,
     pub index: HashMap<String, usize>,
     pub truncated: bool,
+    /// Commits on HEAD not yet on its upstream (shown with an "Unpushed" mark).
+    pub unpushed: std::collections::HashSet<String>,
 }
 
 pub struct DiffData {
@@ -42,6 +44,14 @@ pub struct DiffRequest {
     pub old_path: String,
     pub new: Source,
     pub new_path: String,
+}
+
+/// Workspace overview numbers that the status does not carry.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Overview {
+    pub stat: git_core::status::ShortStat,
+    /// `FETCH_HEAD` time, seconds since epoch.
+    pub last_fetch: Option<i64>,
 }
 
 pub enum Msg {
@@ -68,6 +78,8 @@ pub enum Msg {
         result: Result<Vec<FileChange>, String>,
     },
     Status(Result<(Vec<StatusEntry>, RepoState), String>),
+    /// Workspace overview numbers, loaded with the status.
+    Overview(Overview),
     Stashes(Result<Vec<Stash>, String>),
     StashDetails {
         hash: String,
@@ -169,6 +181,10 @@ impl Jobs {
                 .map(|s| (s, repo_state::read_state(git)))
                 .map_err(|e| e.to_string());
             let _ = tx.send(Msg::Status(result));
+            let _ = tx.send(Msg::Overview(Overview {
+                stat: git_core::status::diff_shortstat(git).unwrap_or_default(),
+                last_fetch: git_core::status::last_fetch_time(git),
+            }));
         });
     }
 
@@ -233,6 +249,7 @@ fn source_label(s: &Source) -> String {
 fn build_log(git: &Git, filter: &LogFilter) -> git_core::Result<LogData> {
     let refs = refs::read_refs(git)?;
     let labels = refs.labels_by_commit();
+    let unpushed = git_core::log::unpushed(git);
     let commits = git_core::log::read_log(git, filter)?;
     let truncated = filter.max_count.is_some_and(|m| commits.len() >= m);
     let index: HashMap<String, usize> = commits
@@ -260,6 +277,7 @@ fn build_log(git: &Git, filter: &LogFilter) -> git_core::Result<LogData> {
     let heads: Vec<(usize, String)> = heads.into_iter().map(|(_, n, r)| (r, n)).collect();
     let graph = Graph::build(parents, &heads);
     Ok(LogData {
+        unpushed,
         refs,
         labels,
         commits,

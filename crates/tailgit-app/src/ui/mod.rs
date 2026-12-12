@@ -8,6 +8,9 @@ pub mod folder_panel;
 pub mod log_table;
 pub mod settings_window;
 pub mod stash_panel;
+pub mod stash_sidebar;
+pub mod toast;
+pub mod overview;
 
 use chrono::{Local, TimeZone};
 use eframe::egui::{self, Color32, RichText};
@@ -261,4 +264,39 @@ pub fn open_file_manager(path: &str) {
     #[cfg(all(unix, not(target_os = "macos")))]
     let r = std::process::Command::new("xdg-open").arg(path).spawn();
     let _ = r;
+}
+
+/// Opens the push dialog for the current branch, or explains why there is nothing to push.
+pub fn request_push(view: &mut crate::repo::RepoView) {
+    match dialogs::push_dialog(view) {
+        Some(d) => view.dialog = Some(d),
+        None => view.notify(false, "Nothing to push: no current branch or no remotes".into()),
+    }
+}
+
+/// Switches the center view, resetting what belongs to the previous one.
+pub fn switch_tab(view: &mut crate::repo::RepoView, tab: crate::repo::Tab) {
+    use crate::repo::Tab;
+    if view.tab == tab {
+        return;
+    }
+    view.tab = tab;
+    view.diff = None;
+    view.commit_selection = None;
+    match tab {
+        Tab::Commit => view.jobs.load_status(),
+        Tab::Folder => view.folder.ensure_loaded(),
+        _ => {}
+    }
+}
+
+/// "3m ago"-style relative time.
+pub fn relative_time(ts: i64) -> String {
+    let secs = (chrono::Local::now().timestamp() - ts).max(0);
+    match secs {
+        0..=59 => "just now".into(),
+        60..=3599 => format!("{}m ago", secs / 60),
+        3600..=86_399 => format!("{}h ago", secs / 3600),
+        _ => format!("{}d ago", secs / 86_400),
+    }
 }

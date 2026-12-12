@@ -61,6 +61,46 @@ pub fn read_status(git: &Git) -> Result<Vec<StatusEntry>> {
     Ok(parse_porcelain_z(&text))
 }
 
+/// Size of the uncommitted changes against HEAD (staged + unstaged, tracked files).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ShortStat {
+    pub files: u32,
+    pub insertions: u32,
+    pub deletions: u32,
+}
+
+/// `git diff HEAD --shortstat`; on an unborn branch, the staged changes only.
+pub fn diff_shortstat(git: &Git) -> Result<ShortStat> {
+    let text = match git.read(&["diff", "HEAD", "--shortstat"]) {
+        Ok(t) => t,
+        Err(_) => git.read(&["diff", "--cached", "--shortstat"])?,
+    };
+    Ok(parse_shortstat(&text))
+}
+
+/// Parses ` 3 files changed, 10 insertions(+), 2 deletions(-)`.
+pub fn parse_shortstat(text: &str) -> ShortStat {
+    let mut st = ShortStat::default();
+    for part in text.trim().split(',') {
+        let mut words = part.split_whitespace();
+        let Some(n) = words.next().and_then(|n| n.parse::<u32>().ok()) else { continue };
+        match words.next() {
+            Some(w) if w.starts_with("file") => st.files = n,
+            Some(w) if w.starts_with("insertion") => st.insertions = n,
+            Some(w) if w.starts_with("deletion") => st.deletions = n,
+            _ => {}
+        }
+    }
+    st
+}
+
+/// When the remote refs were last fetched (`FETCH_HEAD` modification time), seconds since epoch.
+pub fn last_fetch_time(git: &Git) -> Option<i64> {
+    let meta = std::fs::metadata(git.git_dir().join("FETCH_HEAD")).ok()?;
+    let t = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?;
+    Some(t.as_secs() as i64)
+}
+
 /// Parses `git status --porcelain -z`. For renames and copies the entry is
 /// `XY new\0old\0`.
 pub fn parse_porcelain_z(text: &str) -> Vec<StatusEntry> {
@@ -102,5 +142,14 @@ mod tests {
         assert_eq!(s[2].orig_path.as_deref(), Some("old.rs"));
         assert!(s[3].is_untracked());
         assert!(s[4].is_conflicted() && !s[4].is_staged());
+    }
+
+    #[test]
+    fn parses_shortstat() {
+        let s = parse_shortstat(" 3 files changed, 10 insertions(+), 2 deletions(-)\n");
+        assert_eq!(s, ShortStat { files: 3, insertions: 10, deletions: 2 });
+        let s = parse_shortstat(" 1 file changed, 1 deletion(-)");
+        assert_eq!(s, ShortStat { files: 1, insertions: 0, deletions: 1 });
+        assert_eq!(parse_shortstat(""), ShortStat::default());
     }
 }

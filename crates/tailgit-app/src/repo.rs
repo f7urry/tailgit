@@ -11,7 +11,7 @@ use git_core::stash::Stash;
 use git_core::status::StatusEntry;
 use git_core::Git;
 
-use crate::jobs::{DiffData, DiffRequest, Jobs, LogData, Msg};
+use crate::jobs::{DiffData, DiffRequest, Jobs, LogData, Msg, Overview};
 use crate::ops::Op;
 use crate::ui::conflicts::{ConflictsDialog, MergeEditor};
 use crate::ui::dialogs::Dialog;
@@ -173,6 +173,9 @@ pub struct RepoView {
     pub status: Vec<StatusEntry>,
     pub state: RepoState,
     pub status_error: Option<String>,
+    pub overview: Overview,
+    /// Transient notifications painted over the bottom-right corner.
+    pub toasts: Vec<crate::ui::toast::Toast>,
     pub stashes: Vec<Stash>,
     pub stash_selected: Option<String>,
     pub stash_details: Option<Result<CommitDetails, String>>,
@@ -227,6 +230,8 @@ impl RepoView {
             status: Vec::new(),
             state: RepoState::Normal,
             status_error: None,
+            overview: Overview::default(),
+            toasts: Vec::new(),
             stashes: Vec::new(),
             stash_selected: None,
             stash_details: None,
@@ -386,6 +391,7 @@ impl RepoView {
     }
 
     pub fn notify(&mut self, ok: bool, text: String) {
+        crate::ui::toast::push(&mut self.toasts, ok, text.clone());
         self.notice = Some((ok, text, Instant::now()));
     }
 
@@ -729,6 +735,7 @@ impl RepoView {
                 }
                 Err(e) => self.status_error = Some(e),
             },
+            Msg::Overview(o) => self.overview = o,
             Msg::Stashes(result) => {
                 if let Ok(s) = result {
                     if let Some(sel) = &self.stash_selected {
