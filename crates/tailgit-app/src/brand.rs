@@ -12,11 +12,11 @@ pub fn icon_rgba() -> &'static (u32, Vec<u8>) {
     ICON.get_or_init(|| {
         let img = image::load_from_memory(SRC).expect("icon").to_rgba8();
         let (w, h) = img.dimensions();
-        // Bounds of the dark squircle (ignore the light margin and its shadow).
+        // Bounds of the dark squircle (ignore the light or transparent margin and its shadow).
         let (mut x0, mut y0, mut x1, mut y1) = (w, h, 0, 0);
         for (x, y, p) in img.enumerate_pixels() {
             let lum = (p[0] as u32 + p[1] as u32 + p[2] as u32) / 3;
-            if lum < 120 {
+            if lum < 120 && p[3] > 200 {
                 x0 = x0.min(x);
                 y0 = y0.min(y);
                 x1 = x1.max(x);
