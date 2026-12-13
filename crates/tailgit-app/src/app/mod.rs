@@ -145,7 +145,7 @@ impl eframe::App for TailApp {
         let mut show_sidebar = self.show_sidebar;
         let mut show_details = self.show_details;
 
-        content::sidebar_panel(ui, view, settings, lay, show_sidebar, dark);
+        content::sidebar_panel(ui, view, settings, lay, show_sidebar, dark, &mut open_request);
         toolbar::show(ui, view, settings, show_sidebar, &mut self.show_settings, &mut open_request);
         statusbar::state_banner(ui, view, dark);
         statusbar::status_bar(ui, view, dark, &mut show_sidebar, &mut show_details);

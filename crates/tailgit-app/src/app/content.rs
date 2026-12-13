@@ -20,7 +20,15 @@ fn grip(ui: &egui::Ui, center: egui::Pos2, vertical: bool, dark: bool) {
 }
 
 /// Full-height branch sidebar (Fork / Finder layout), under the window controls.
-pub(super) fn sidebar_panel(ui: &mut egui::Ui, view: &mut RepoView, settings: &mut Settings, lay: PaneLayout, show_sidebar: bool, dark: bool) {
+pub(super) fn sidebar_panel(
+    ui: &mut egui::Ui,
+    view: &mut RepoView,
+    settings: &mut Settings,
+    lay: PaneLayout,
+    show_sidebar: bool,
+    dark: bool,
+    open_request: &mut Option<PathBuf>,
+) {
     let full_w = ui.ctx().content_rect().width();
     if (show_sidebar && lay == PaneLayout::All) || lay == PaneLayout::Left {
         let panel = egui::Panel::left("branches");
@@ -28,24 +36,29 @@ pub(super) fn sidebar_panel(ui: &mut egui::Ui, view: &mut RepoView, settings: &m
         let resp = panel
             .frame(
                 egui::Frame::new()
-                    .fill(crate::theme::gap_color(dark))
-                    .inner_margin(egui::Margin { left: 10, right: 6, top: 44, bottom: 8 }),
+                    .fill(crate::theme::var(dark, "sidebar-bg"))
+                    .inner_margin(egui::Margin { left: 12, right: 12, top: 48, bottom: 8 }),
             )
             .show_separator_line(false)
             .default_size(260.0)
             .show(ui, |ui| {
                 // Title-bar strip above the sidebar drags the window.
-                let strip = egui::Rect::from_min_size(ui.max_rect().min - egui::vec2(10.0, 44.0), egui::vec2(ui.max_rect().width() + 16.0, 40.0));
+                // 48px header strip (same height as the toolbar): traffic lights on the left,
+                // repository switcher right-aligned; the empty part drags the window.
+                let strip = egui::Rect::from_min_size(ui.max_rect().min - egui::vec2(12.0, 48.0), egui::vec2(ui.max_rect().width() + 24.0, 48.0));
                 let drag = ui.interact(strip, egui::Id::unique("sidebar_drag"), egui::Sense::drag());
                 if drag.drag_started() {
                     ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag);
                 }
+                let header = egui::Rect::from_min_max(egui::pos2(strip.left() + 84.0, strip.top()), egui::pos2(ui.max_rect().right(), strip.bottom()));
+                ui.scope_builder(egui::UiBuilder::new().max_rect(header).layout(egui::Layout::right_to_left(egui::Align::Center)), |ui| {
+                    super::toolbar::repo_switcher(ui, view, settings, open_request);
+                });
                 sidebar(ui, view, settings);
             });
-        if lay != PaneLayout::Left {
-            let r = resp.response.rect;
-            grip(ui, egui::pos2(r.right() - 1.5, r.center().y), true, dark);
-        }
+        let r = resp.response.rect;
+        // Hairline right border, full window height.
+        ui.painter().vline(r.right() - 0.5, r.y_range(), egui::Stroke::new(1.0, crate::theme::var(dark, "window-border").gamma_multiply(0.6)));
     }
 }
 

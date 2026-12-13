@@ -27,7 +27,9 @@ pub(super) fn show(
 ) {
     let dark = ui.visuals().dark_mode;
     shortcuts(ui, view);
-    egui::Panel::top("toolbar").frame(crate::theme::chrome(dark)).show_separator_line(false).show(ui, |ui| {
+    let sidebar_visible = show_sidebar && view_has_sidebar(ui);
+    let frame = egui::Frame::new().fill(crate::theme::island_color(dark)).inner_margin(egui::Margin::symmetric(16, 0));
+    egui::Panel::top("toolbar").frame(frame).exact_size(48.0).show_separator_line(false).show(ui, |ui| {
         let bar = ui.max_rect();
         let drag = ui.interact(bar, egui::Id::unique("titlebar_drag"), egui::Sense::click_and_drag());
         if drag.drag_started() {
@@ -37,16 +39,19 @@ pub(super) fn show(
             let max = ui.input(|i| i.viewport().maximized.unwrap_or(false));
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Maximized(!max));
         }
-        ui.add_space(6.0);
+        // Bottom hairline separating the toolbar from the content.
+        ui.painter().hline(bar.x_range().expand(16.0), bar.bottom() - 0.5, egui::Stroke::new(1.0, crate::theme::var(dark, "popover-border")));
         let compact = ui.ctx().content_rect().width() < COMPACT_WIDTH;
-        ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), 38.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
+        ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), 48.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
             let row = ui.max_rect();
-            ui.add_space(if show_sidebar { 4.0 } else { 84.0 });
             ui.spacing_mut().item_spacing.x = 6.0;
 
-            // Zone 1: context.
-            repo_switcher(ui, view, settings, open_request);
-            ui.label(RichText::new("/").weak());
+            // Zone 1: context. The repository switcher lives in the sidebar header when it is shown.
+            if !sidebar_visible {
+                ui.add_space(68.0);
+                repo_switcher(ui, view, settings, open_request);
+                ui.label(RichText::new("/").weak());
+            }
             branch_pill(ui, view);
 
             // Zone 2: view switcher, centered on the bar.
@@ -65,6 +70,11 @@ pub(super) fn show(
         });
         ui.add_space(7.0);
     });
+}
+
+/// Whether the full-height sidebar panel was laid out this frame (it hosts the repository switcher).
+fn view_has_sidebar(ui: &egui::Ui) -> bool {
+    ui.ctx().content_rect().left() < ui.available_rect_before_wrap().left() - 1.0
 }
 
 /// Global shortcuts owned by the toolbar.
@@ -102,15 +112,15 @@ fn stash_dialog() -> Dialog {
 }
 
 /// Folder icon + repository name; the popover lists recent repositories.
-fn repo_switcher(ui: &mut egui::Ui, view: &mut RepoView, settings: &mut Settings, open_request: &mut Option<PathBuf>) {
+pub(super) fn repo_switcher(ui: &mut egui::Ui, view: &mut RepoView, settings: &mut Settings, open_request: &mut Option<PathBuf>) {
     let weak = ui.visuals().weak_text_color();
     let mut job = egui::text::LayoutJob::default();
-    job.append("\u{f07b}  ", 0.0, egui::TextFormat::simple(egui::FontId::proportional(12.0), weak));
+    job.append("\u{f07b}  ", 0.0, egui::TextFormat::simple(egui::FontId::proportional(11.5), weak));
     let name: String = if view.name.chars().count() > 28 { format!("{}…", view.name.chars().take(27).collect::<String>()) } else { view.name.clone() };
-    job.append(&name, 0.0, egui::TextFormat::simple(egui::FontId::proportional(13.5), ui.visuals().strong_text_color()));
-    job.append("  \u{f078}", 0.0, egui::TextFormat::simple(egui::FontId::proportional(9.0), weak));
+    job.append(&name, 0.0, egui::TextFormat::simple(egui::FontId::proportional(13.0), ui.visuals().strong_text_color()));
+    job.append("  \u{f078}", 0.0, egui::TextFormat::simple(egui::FontId::proportional(8.5), weak));
     let resp = ui
-        .add(egui::Button::new(job).frame_when_inactive(false).corner_radius(8.0).min_size(egui::vec2(0.0, 28.0)))
+        .add(egui::Button::new(job).frame_when_inactive(false).corner_radius(6.0).min_size(egui::vec2(0.0, 26.0)))
         .on_hover_text(format!("{}\nSwitch repository", view.root));
     egui::Popup::menu(&resp).show(|ui| {
         ui.set_width(260.0);
@@ -183,17 +193,25 @@ fn branch_pill(ui: &mut egui::Ui, view: &mut RepoView) {
         h => h.branch_name().unwrap_or("HEAD").to_string(),
     };
     let mut job = egui::text::LayoutJob::default();
-    job.append("\u{f126} ", 0.0, egui::TextFormat::simple(egui::FontId::proportional(11.5), sys::green(dark)));
-    job.append(&label, 0.0, egui::TextFormat::simple(egui::FontId::monospace(12.0), ui.visuals().strong_text_color()));
-    job.append("  \u{f078}", 0.0, egui::TextFormat::simple(egui::FontId::proportional(8.5), ui.visuals().weak_text_color()));
+    job.append("\u{f126}  ", 0.0, egui::TextFormat::simple(egui::FontId::proportional(11.5), sys::green(dark)));
+    job.append(&label, 0.0, egui::TextFormat::simple(egui::FontId::monospace(11.5), crate::theme::var(dark, "ctrl-text")));
+    job.append("   \u{f078}", 0.0, egui::TextFormat::simple(egui::FontId::proportional(8.0), crate::theme::var(dark, "text-muted")));
+    let ctrl = |key| crate::theme::var(dark, key);
     let resp = ui
-        .add(
-            egui::Button::new(job)
-                .fill(crate::theme::pill_bg(dark))
-                .stroke(egui::Stroke::new(1.0, crate::theme::border(dark)))
-                .corner_radius(255.0)
-                .min_size(egui::vec2(0.0, 24.0)),
-        )
+        .scope(|ui| {
+            ui.visuals_mut().widgets.hovered.weak_bg_fill = ctrl("ctrl-hover");
+            ui.visuals_mut().widgets.hovered.bg_stroke = egui::Stroke::new(1.0, ctrl("ctrl-border"));
+            ui.visuals_mut().widgets.active.weak_bg_fill = ctrl("ctrl-press");
+            ui.spacing_mut().button_padding = egui::vec2(10.0, 4.0);
+            ui.add(
+                egui::Button::new(job)
+                    .fill(ctrl("ctrl-bg"))
+                    .stroke(egui::Stroke::new(1.0, ctrl("ctrl-border")))
+                    .corner_radius(6.0)
+                    .min_size(egui::vec2(0.0, 28.0)),
+            )
+        })
+        .inner
         .on_hover_text("Switch branch");
     let branches: Vec<(String, bool)> = data.refs.local.iter().map(|b| (b.name.clone(), b.is_current)).collect();
     let filter_id = egui::Id::unique("branch_pill_filter");

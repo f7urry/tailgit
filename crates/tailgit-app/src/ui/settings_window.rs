@@ -23,18 +23,19 @@ pub fn publish(ctx: &egui::Context, s: &Settings) {
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 enum Tab {
     #[default]
-    All,
     Appearance,
     History,
     Other,
 }
 
-const TABS: [(Tab, &str, &str); 4] = [
-    (Tab::All, "\u{f009}", "All Preferences"),
+const TABS: [(Tab, &str, &str); 3] = [
     (Tab::Appearance, "\u{f53f}", "Appearance"),
     (Tab::History, "\u{f1da}", "History & Graph"),
     (Tab::Other, "\u{f15c}", "Diff, General & Merge"),
 ];
+
+/// Height shared by every button, combo box and stepper in the window.
+const CONTROL_H: f32 = 30.0;
 
 fn dark(ui: &egui::Ui) -> bool {
     ui.visuals().dark_mode
@@ -87,7 +88,7 @@ fn segmented<T: PartialEq + Copy>(ui: &mut egui::Ui, value: &mut T, options: &[(
                         crate::theme::var(d, "text-secondary")
                     });
                     let text = if on { text.strong() } else { text };
-                    let mut b = egui::Button::new(text).corner_radius(egui::CornerRadius::same(6)).min_size(egui::vec2(0.0, 26.0));
+                    let mut b = egui::Button::new(text).corner_radius(egui::CornerRadius::same(6)).min_size(egui::vec2(0.0, CONTROL_H - 6.0));
                     b = if on {
                         b.fill(crate::theme::pill_active(d)).stroke(egui::Stroke::new(1.0, crate::theme::border(d)))
                     } else {
@@ -108,10 +109,11 @@ fn stepper(ui: &mut egui::Ui, value: &mut f32, range: std::ops::RangeInclusive<f
         .fill(crate::theme::var(d, "ctrl-bg"))
         .stroke(egui::Stroke::new(1.0, crate::theme::var(d, "ctrl-border")))
         .corner_radius(egui::CornerRadius::same(6))
-        .inner_margin(egui::Margin::symmetric(4, 1))
+        .inner_margin(egui::Margin::symmetric(4, 0))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
+                ui.spacing_mut().interact_size.y = CONTROL_H - 2.0;
                 if ui.add(egui::Button::new("−").frame(false)).clicked() {
                     *value = (*value - 0.5).max(*range.start());
                 }
@@ -162,8 +164,8 @@ fn appearance_card(ui: &mut egui::Ui, s: &mut Settings) {
             }
         });
         caption(ui, "Custom themes");
-        ui.columns(3, |c| {
-            let full = |ui: &egui::Ui| egui::vec2(ui.available_width(), 30.0);
+        ui.columns(4, |c| {
+            let full = |ui: &egui::Ui| egui::vec2(ui.available_width(), CONTROL_H);
             let sz = full(&c[0]);
             if c[0].add(egui::Button::new("Import…").min_size(sz)).on_hover_text("Add a .css file of --variables to the themes folder").clicked() {
                 if let Some(file) = rfd::FileDialog::new().add_filter("CSS theme", &["css"]).pick_file() {
@@ -182,6 +184,21 @@ fn appearance_card(ui: &mut egui::Ui, s: &mut Settings) {
                     let _ = std::process::Command::new("open").arg(&dir).spawn();
                 }
             }
+            let (light, dark_name) = (s.light_scheme.clone(), s.dark_scheme.clone());
+            let export = c[3].add(egui::Button::new("Export…").min_size(sz)).on_hover_text("Save the selected light or dark scheme as a .css theme file");
+            egui::Popup::menu(&export).show(|ui| {
+                for (label, name, is_dark) in [(format!("Light: {light}"), &light, false), (format!("Dark: {dark_name}"), &dark_name, true)] {
+                    if ui.button(label).clicked() {
+                        ui.close();
+                        let file = format!("{}-{}.css", name.to_lowercase().replace(' ', "-"), if is_dark { "dark" } else { "light" });
+                        if let Some(dest) = rfd::FileDialog::new().add_filter("CSS theme", &["css"]).set_file_name(file).save_file() {
+                            if let Err(e) = crate::theme::css::export(name, is_dark, &dest) {
+                                ui.ctx().data_mut(|d| d.insert_temp(egui::Id::NULL.with("theme_error"), e));
+                            }
+                        }
+                    }
+                }
+            });
         });
         let err: Option<String> = ui.ctx().data(|d| d.get_temp(egui::Id::NULL.with("theme_error")));
         for e in err.iter().chain(registry.errors.iter()).take(4) {
@@ -440,15 +457,8 @@ pub fn show(ctx: &egui::Context, open: &mut bool, s: &mut Settings) -> bool {
         egui::ScrollArea::vertical().max_height(max_h).auto_shrink([false, true]).show(ui, |ui| {
             egui::Frame::new().inner_margin(egui::Margin::symmetric(24, 16)).show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 16.0;
+                ui.spacing_mut().interact_size.y = CONTROL_H;
                 match tab {
-                    Tab::All => {
-                        ui.columns(2, |c| {
-                            appearance_card(&mut c[0], s);
-                            typography_card(&mut c[1], s);
-                        });
-                        history_card(ui, s);
-                        general_card(ui, s);
-                    }
                     Tab::Appearance => {
                         appearance_card(ui, s);
                         typography_card(ui, s);
@@ -462,13 +472,13 @@ pub fn show(ctx: &egui::Context, open: &mut bool, s: &mut Settings) -> bool {
         // Footer.
         egui::Frame::new().inner_margin(egui::Margin { left: 24, right: 24, top: 8, bottom: 16 }).show(ui, |ui| {
             ui.horizontal(|ui| {
-                if ui.add(egui::Button::new("Reset Defaults").min_size(egui::vec2(0.0, 30.0))).clicked() {
+                if ui.add(egui::Button::new("Reset Defaults").min_size(egui::vec2(0.0, CONTROL_H))).clicked() {
                     reset_defaults(s);
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let done = egui::Button::new(RichText::new("Done").strong().color(egui::Color32::WHITE))
                         .fill(crate::theme::sys::accent(d))
-                        .min_size(egui::vec2(96.0, 30.0));
+                        .min_size(egui::vec2(96.0, CONTROL_H));
                     if ui.add(done).clicked() {
                         *open = false;
                     }

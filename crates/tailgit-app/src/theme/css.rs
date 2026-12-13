@@ -220,6 +220,35 @@ pub fn import(src: &std::path::Path) -> Result<String, String> {
     Ok(scheme.name)
 }
 
+impl Scheme {
+    /// Serializes as a theme file `parse` reads back (sorted, resolved colors).
+    pub fn to_css(&self) -> String {
+        let mut keys: Vec<&String> = self.vars.keys().collect();
+        keys.sort();
+        let mut out = format!("/* @name: {} */\n/* @mode: {} */\n:root {{\n", self.name, if self.dark { "dark" } else { "light" });
+        for k in keys {
+            let c = self.vars[k];
+            let hex = if c.a() == 255 {
+                format!("#{:02x}{:02x}{:02x}", c.r(), c.g(), c.b())
+            } else {
+                let [r, g, b, a] = c.to_srgba_unmultiplied();
+                format!("#{r:02x}{g:02x}{b:02x}{a:02x}")
+            };
+            out.push_str(&format!("  --{k}: {hex};\n"));
+        }
+        if !self.shadow {
+            out.push_str("  --ctrl-shadow: none;\n");
+        }
+        out.push_str("}\n");
+        out
+    }
+}
+
+/// Writes the named scheme (merged over the mode's defaults) to `dest`.
+pub fn export(name: &str, dark: bool, dest: &std::path::Path) -> Result<(), String> {
+    std::fs::write(dest, registry().resolved(name, dark).to_css()).map_err(|e| e.to_string())
+}
+
 // ---- Active palette -------------------------------------------------------
 
 struct Active {

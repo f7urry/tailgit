@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use eframe::egui::{self, RichText};
+use eframe::egui;
 use git_core::ops::ResetMode;
 use git_core::refs::{Branch, RefKind};
 
@@ -137,19 +137,8 @@ pub fn show(ui: &mut egui::Ui, view: &mut RepoView, settings: &mut Settings) {
     let split = view.split_branch().map(str::to_string);
 
     let mut actions: Vec<Action> = Vec::new();
-    let search_box = ui.add(
-        egui::TextEdit::singleline(&mut view.branch_search)
-            .hint_text("Branch or tag")
-            .margin(egui::Margin { left: 30, right: 10, top: 7, bottom: 7 })
-            .desired_width(f32::INFINITY),
-    );
-    ui.painter().text(
-        search_box.rect.left_center() + egui::vec2(15.0, 0.0),
-        egui::Align2::CENTER_CENTER,
-        "\u{f002}",
-        egui::TextStyle::Body.resolve(ui.style()),
-        ui.visuals().weak_text_color(),
-    );
+    search_field(ui, &mut view.branch_search);
+    ui.add_space(10.0);
     let search = view.branch_search.trim().to_lowercase();
     let ctx = Ctx {
         current: current.as_deref(),
@@ -159,27 +148,32 @@ pub fn show(ui: &mut egui::Ui, view: &mut RepoView, settings: &mut Settings) {
         remote_names: &remote_names,
     };
 
-    egui::ScrollArea::both()
+    egui::ScrollArea::vertical()
         .auto_shrink([false, false])
         .show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
             let head_label = match &refs.head {
                 git_core::refs::Head::Detached { hash } => format!("HEAD (detached at {})", &hash[..8.min(hash.len())]),
                 _ => "HEAD (Current Branch)".to_string(),
             };
             let head_sel = selected.as_deref() == Some("HEAD");
-            if ui.selectable_label(head_sel, head_label).clicked() {
+            let secondary = crate::theme::var(ui.visuals().dark_mode, "text-secondary");
+            let mut job = egui::text::LayoutJob::default();
+            job.append(&head_label, 0.0, egui::TextFormat::simple(egui::FontId::proportional(11.5), secondary));
+            if row(ui, 0.0, head_sel, Lead::None, job).clicked() {
                 actions.push(Action::Filter(if head_sel { None } else { Some("HEAD".into()) }));
             }
-            group(ui, "Local", "grp_local", local, &search, &ctx, &mut actions);
-            egui::CollapsingHeader::new(section_title(ui, "Remote", remote_names.len()))
-                .id_salt("grp_remote")
-                .default_open(true)
-                .show(ui, |ui| {
-                    for (remote, items) in remote_groups {
-                        group(ui, &remote, &format!("grp_remote_{remote}"), items, &search, &ctx, &mut actions);
-                    }
-                });
-            group(ui, "Tags", "grp_tags", tags, &search, &ctx, &mut actions);
+            ui.add_space(8.0);
+            group(ui, "Local", "grp_local", 0.0, local, &search, &ctx, &mut actions);
+            ui.add_space(8.0);
+            let total: usize = remote_groups.values().map(Vec::len).sum();
+            if section(ui, "Remote", total, "grp_remote", 0.0, true, !search.is_empty()) {
+                for (remote, items) in remote_groups {
+                    group(ui, &remote, &format!("grp_remote_{remote}"), 8.0, items, &search, &ctx, &mut actions);
+                }
+            }
+            ui.add_space(8.0);
+            group(ui, "Tags", "grp_tags", 0.0, tags, &search, &ctx, &mut actions);
         });
 
     for a in actions {
@@ -244,18 +238,156 @@ pub fn section_title(ui: &egui::Ui, title: &str, count: usize) -> egui::text::La
     job
 }
 
+/// Search field: white input with a leading magnifier, 8px corners.
+fn search_field(ui: &mut egui::Ui, text: &mut String) {
+    let dark = ui.visuals().dark_mode;
+    let resp = ui
+        .scope(|ui| {
+            let v = &mut ui.visuals_mut().widgets;
+            for w in [&mut v.inactive, &mut v.hovered, &mut v.active] {
+                w.corner_radius = egui::CornerRadius::same(8);
+            }
+            v.inactive.bg_stroke = egui::Stroke::new(1.0, crate::theme::var(dark, "ctrl-border"));
+            v.hovered.bg_stroke = egui::Stroke::new(1.0, crate::theme::var(dark, "ctrl-border"));
+            ui.visuals_mut().extreme_bg_color = crate::theme::var(dark, "input-bg");
+            ui.add(
+                egui::TextEdit::singleline(text)
+                    .hint_text("Branch or tag")
+                    .font(egui::FontId::proportional(12.5))
+                    .margin(egui::Margin { left: 30, right: 10, top: 6, bottom: 6 })
+                    .desired_width(f32::INFINITY),
+            )
+        })
+        .inner;
+    ui.painter().text(
+        resp.rect.left_center() + egui::vec2(15.0, 0.0),
+        egui::Align2::CENTER_CENTER,
+        "\u{f002}",
+        egui::FontId::proportional(11.5),
+        muted(ui),
+    );
+}
+
+fn muted(ui: &egui::Ui) -> egui::Color32 {
+    crate::theme::var(ui.visuals().dark_mode, "text-muted")
+}
+
+/// Leading decoration of a sidebar row.
+enum Lead {
+    None,
+    /// Disclosure triangle (open?) followed by a folder glyph.
+    Folder(bool),
+    /// Disclosure triangle only (section headers).
+    Chevron(bool),
+    /// A glyph in the given color.
+    Glyph(&'static str, egui::Color32),
+    /// Green check in a tinted circle (current checkout).
+    Check,
+}
+
+const ROW_H: f32 = 24.0;
+
+/// One sidebar row: rounded hover, white elevated card when `active`.
+fn row(ui: &mut egui::Ui, indent: f32, active: bool, lead: Lead, job: egui::text::LayoutJob) -> egui::Response {
+    let dark = ui.visuals().dark_mode;
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), ROW_H), egui::Sense::click());
+    let painter = ui.painter_at(rect.expand(2.0));
+    let rect = rect.shrink2(egui::vec2(0.0, 0.0));
+    let card = egui::Rect::from_min_max(egui::pos2(rect.left() + indent, rect.top()), rect.max);
+    if active {
+        let shadow = egui::Shadow { offset: [0, 1], blur: 2, spread: 0, color: egui::Color32::from_black_alpha(if dark { 90 } else { 14 }) };
+        painter.add(shadow.as_shape(card, 6));
+        painter.rect(
+            card,
+            6.0,
+            crate::theme::var(dark, "sidebar-active-bg"),
+            egui::Stroke::new(1.0, crate::theme::var(dark, "ctrl-border")),
+            egui::StrokeKind::Inside,
+        );
+    } else if resp.hovered() {
+        painter.rect_filled(card, 6.0, crate::theme::var(dark, "sidebar-hover"));
+    }
+    let cy = rect.center().y;
+    let mut x = card.left() + 6.0;
+    let mc = muted(ui);
+    let tri = |x: f32, open: bool| {
+        let pts = if open {
+            vec![egui::pos2(x - 3.5, cy - 2.0), egui::pos2(x + 3.5, cy - 2.0), egui::pos2(x, cy + 2.5)]
+        } else {
+            vec![egui::pos2(x - 2.0, cy - 3.5), egui::pos2(x + 2.5, cy), egui::pos2(x - 2.0, cy + 3.5)]
+        };
+        painter.add(egui::Shape::convex_polygon(pts, mc, egui::Stroke::NONE));
+    };
+    match lead {
+        Lead::None => {}
+        Lead::Chevron(open) => {
+            tri(x + 3.0, open);
+            x += 13.0;
+        }
+        Lead::Folder(open) => {
+            tri(x + 3.0, open);
+            x += 13.0;
+            painter.text(egui::pos2(x, cy), egui::Align2::LEFT_CENTER, "\u{f07b}", egui::FontId::proportional(12.0), mc);
+            x += 20.0;
+        }
+        Lead::Glyph(g, c) => {
+            painter.text(egui::pos2(x + 6.0, cy), egui::Align2::CENTER_CENTER, g, egui::FontId::proportional(11.5), c);
+            x += 19.0;
+        }
+        Lead::Check => {
+            let green = crate::theme::sys::green(dark);
+            let c = egui::pos2(x + 6.0, cy);
+            painter.circle_filled(c, 7.0, green.gamma_multiply(0.16));
+            painter.text(c, egui::Align2::CENTER_CENTER, "\u{f00c}", egui::FontId::proportional(8.5), green);
+            x += 19.0;
+        }
+    }
+    let galley = ui.fonts_mut(|f| f.layout_job(job));
+    let text_rect = egui::Rect::from_min_max(egui::pos2(x, rect.top()), egui::pos2(card.right() - 6.0, rect.bottom()));
+    ui.painter_at(text_rect).galley(egui::pos2(x, cy - galley.size().y / 2.0), galley, ui.visuals().text_color());
+    resp
+}
+
+/// Disclosure state of a sidebar node, persisted across runs.
+fn is_open(ui: &egui::Ui, id: &str, default: bool) -> bool {
+    ui.data_mut(|d| *d.get_persisted_mut_or(egui::Id::unique(("sidebar_open", id)), default))
+}
+
+fn toggle(ui: &egui::Ui, id: &str, default: bool) {
+    ui.data_mut(|d| {
+        let v = d.get_persisted_mut_or(egui::Id::unique(("sidebar_open", id)), default);
+        *v = !*v;
+    });
+}
+
+/// Uppercase section header (LOCAL 11) with a disclosure triangle; returns whether it is open.
+fn section(ui: &mut egui::Ui, title: &str, count: usize, id: &str, indent: f32, default: bool, force: bool) -> bool {
+    let open = force || is_open(ui, id, default);
+    let mc = muted(ui);
+    let mut job = egui::text::LayoutJob::default();
+    let mut f = egui::TextFormat::simple(egui::FontId::proportional(10.5), mc);
+    f.extra_letter_spacing = 0.8;
+    job.append(&title.to_uppercase(), 0.0, f);
+    job.append(&count.to_string(), 6.0, egui::TextFormat::simple(egui::FontId::proportional(10.5), mc.gamma_multiply(0.75)));
+    let r = ui.scope(|ui| row(ui, indent, false, Lead::Chevron(open), job)).inner;
+    // Section headers only dim on hover (no row highlight is painted for them by design).
+    if r.clicked() && !force {
+        toggle(ui, id, default);
+    }
+    open
+}
+
+#[allow(clippy::too_many_arguments)]
 fn group(
     ui: &mut egui::Ui,
     title: &str,
     id: &str,
+    indent: f32,
     items: Vec<Item>,
     search: &str,
     ctx: &Ctx,
     actions: &mut Vec<Action>,
 ) {
-    let header = egui::CollapsingHeader::new(section_title(ui, title, items.len()))
-        .id_salt(id)
-        .default_open(title != "Tags");
     if !search.is_empty() {
         let mut matches: Vec<Item> = items
             .into_iter()
@@ -265,11 +397,13 @@ fn group(
             return;
         }
         matches.sort_by(|a, b| a.name.cmp(&b.name));
-        header.open(Some(true)).show(ui, |ui| {
-            for item in &matches {
-                leaf(ui, &item.path, item, ctx, actions);
-            }
-        });
+        section(ui, title, matches.len(), id, indent, true, true);
+        for item in &matches {
+            leaf(ui, indent + 8.0, &item.path, item, ctx, actions);
+        }
+        return;
+    }
+    if !section(ui, title, items.len(), id, indent, title != "Tags", false) {
         return;
     }
     let mut root = Folder::default();
@@ -277,72 +411,54 @@ fn group(
         root.insert(i);
     }
     root.sort();
-    header.show(ui, |ui| folder(ui, &root, id, ctx, actions));
+    folder(ui, &root, id, indent + 8.0, ctx, actions);
 }
 
-fn folder(ui: &mut egui::Ui, f: &Folder, id: &str, ctx: &Ctx, actions: &mut Vec<Action>) {
+fn folder(ui: &mut egui::Ui, f: &Folder, id: &str, indent: f32, ctx: &Ctx, actions: &mut Vec<Action>) {
     for (name, sub) in &f.folders {
         let sub_id = format!("{id}/{name}");
-        egui::CollapsingHeader::new(icon_job(ui, "\u{f07b}", icon_gray(ui), name))
-            .id_salt(&sub_id)
-            .default_open(sub.has_favorite())
-            .show(ui, |ui| folder(ui, sub, &sub_id, ctx, actions));
+        let default = sub.has_favorite();
+        let open = is_open(ui, &sub_id, default);
+        let mut job = egui::text::LayoutJob::default();
+        job.append(name, 0.0, egui::TextFormat::simple(egui::FontId::proportional(12.5), ui.visuals().text_color()));
+        if row(ui, indent, false, Lead::Folder(open), job).clicked() {
+            toggle(ui, &sub_id, default);
+        }
+        if open {
+            folder(ui, sub, &sub_id, indent + 14.0, ctx, actions);
+        }
     }
     for (label, item) in &f.leaves {
-        leaf(ui, label, item, ctx, actions);
+        leaf(ui, indent, label, item, ctx, actions);
     }
 }
 
-/// Muted gray used for folder and branch icons, as in IntelliJ's branch popup.
-fn icon_gray(ui: &egui::Ui) -> egui::Color32 {
-    crate::theme::sys::gray(ui.visuals().dark_mode)
-}
-
-/// Header text with a colored icon glyph followed by the plain label.
-fn icon_job(ui: &egui::Ui, icon: &str, color: egui::Color32, label: &str) -> egui::WidgetText {
-    use egui::text::{LayoutJob, TextFormat};
-    let font = egui::TextStyle::Body.resolve(ui.style());
-    let mut job = LayoutJob::default();
-    job.append(icon, 0.0, TextFormat::simple(font.clone(), color));
-    job.append(label, 6.0, TextFormat::simple(font, ui.visuals().text_color()));
-    job.into()
-}
-
-fn leaf(ui: &mut egui::Ui, label: &str, item: &Item, ctx: &Ctx, actions: &mut Vec<Action>) {
+fn leaf(ui: &mut egui::Ui, indent: f32, label: &str, item: &Item, ctx: &Ctx, actions: &mut Vec<Action>) {
+    let dark = ui.visuals().dark_mode;
     let selected = ctx.selected == Some(item.name.as_str()) || ctx.split == Some(item.name.as_str());
-    let icon = match (item.current, item.favorite, item.kind) {
-        (true, _, _) => "\u{f058}",
-        (_, true, _) => "\u{f005}",
-        (_, _, RefKind::Tag) => "\u{f02b}",
-        _ => "\u{f126}",
+    // The current checkout is shown as the active card while nothing else is selected.
+    let active = selected || (item.current && ctx.selected.is_none() && ctx.split.is_none());
+    let lead = match (item.current, item.favorite, item.kind) {
+        (true, _, _) => Lead::Check,
+        (_, true, _) => Lead::Glyph("\u{f005}", crate::theme::sys::yellow(dark)),
+        (_, _, RefKind::Tag) => Lead::Glyph("\u{f02b}", crate::theme::sys::orange(dark)),
+        _ => Lead::Glyph("\u{f126}", muted(ui)),
     };
-    // IntelliJ-style: neutral icons for folders and branches, orange for tags,
-    // yellow for favorites; the label itself keeps the default text color.
-    let icon_color = match (item.favorite, item.kind) {
-        (true, _) if !item.current => crate::theme::sys::yellow(ui.visuals().dark_mode),
-        (_, RefKind::Tag) => crate::theme::sys::orange(ui.visuals().dark_mode),
-        _ => icon_gray(ui),
-    };
-    let mut text = RichText::new(label);
-    if item.current {
-        text = text.strong();
+    let text_c = if active { crate::theme::var(dark, "text-primary") } else { ui.visuals().text_color() };
+    let mut job = egui::text::LayoutJob::default();
+    job.append(label, 0.0, egui::TextFormat::simple(egui::FontId::monospace(11.5), text_c));
+    let small = egui::FontId::proportional(10.5);
+    if item.ahead > 0 {
+        job.append(&format!("↑{}", item.ahead), 6.0, egui::TextFormat::simple(small.clone(), crate::theme::sys::green(dark)));
     }
-    let r = ui
-        .horizontal(|ui| {
-            ui.label(RichText::new(icon).color(icon_color));
-            let r = ui.selectable_label(selected, text);
-            if item.ahead > 0 {
-                ui.label(RichText::new(format!("↑{}", item.ahead)).small().color(crate::theme::sys::green(ui.visuals().dark_mode)));
-            }
-            if item.behind > 0 {
-                ui.label(RichText::new(format!("↓{}", item.behind)).small().color(crate::theme::sys::blue(ui.visuals().dark_mode)));
-            }
-            if item.gone {
-                ui.label(RichText::new("gone").small().weak());
-            }
-            r
-        })
-        .inner;
+    if item.behind > 0 {
+        job.append(&format!("↓{}", item.behind), 4.0, egui::TextFormat::simple(small.clone(), crate::theme::sys::blue(dark)));
+    }
+    if item.gone {
+        job.append("gone", 6.0, egui::TextFormat::simple(small, muted(ui)));
+    }
+    // Leaves line up with folder names: skip the disclosure triangle's column.
+    let r = row(ui, indent + 4.0, active, lead, job);
     let r = r.on_hover_text(match &item.upstream {
         Some(u) => format!("{}\ntracks {u}", item.name),
         None => item.name.clone(),
@@ -448,6 +564,21 @@ fn menu(ui: &mut egui::Ui, item: &Item, ctx: &Ctx, actions: &mut Vec<Action>) {
                         }),
                     );
                 }
+            }
+            if item.current {
+                let (target, label) = match &item.upstream {
+                    Some(up) => (up.clone(), up.clone()),
+                    None => ("HEAD".to_string(), "HEAD".to_string()),
+                };
+                act(
+                    ui,
+                    format!("Reset to '{label}'…"),
+                    Action::Dialog(Dialog::Reset {
+                        target,
+                        label,
+                        mode: ResetMode::Mixed,
+                    }),
+                );
             }
             if let Some(d) = dialogs::push_dialog_for(name, item.upstream.as_deref(), item.ahead, ctx.remotes) {
                 act(ui, "Push…".into(), Action::Dialog(d));
