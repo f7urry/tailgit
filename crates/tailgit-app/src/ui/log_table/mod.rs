@@ -39,6 +39,8 @@ enum RowAction {
     SelectAll,
     Op(Op),
     Dialog(Dialog),
+    /// Run the wrapped op/dialog on this branch, checking it out first.
+    OnBranch(String, Box<RowAction>),
     Copy(String),
     /// Open the Edit Commit Message dialog for this commit.
     EditMessage(String),

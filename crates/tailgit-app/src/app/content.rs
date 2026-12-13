@@ -174,7 +174,7 @@ pub(super) fn tab_panels(
             }
             egui::CentralPanel::default().frame(isl((3, 3, 0, 3))).show(ui, |ui| {
                 if view.folder.open_file.is_none() {
-                    ui::overview::show(ui, view);
+                    ui::overview::show(ui, view, settings);
                 } else {
                     ui::folder_panel::show_editor(ui, view);
                 }

@@ -23,6 +23,13 @@ pub struct Settings {
     /// Merge window: "Automatically apply non-conflicting changes" (off by default, as in IntelliJ).
     #[serde(default)]
     pub merge_auto_apply: bool,
+    /// Pull strategies offered in the Pull menus (at least one; a single one is the default).
+    #[serde(default = "yes")]
+    pub pull_merge: bool,
+    #[serde(default = "yes")]
+    pub pull_rebase: bool,
+    #[serde(default = "yes")]
+    pub pull_ff: bool,
     /// Conflicts dialog: "Group by directory".
     #[serde(default)]
     pub conflicts_group_by_dir: bool,
@@ -224,6 +231,18 @@ impl Settings {
         if let Ok(s) = serde_json::to_string_pretty(self) {
             let _ = std::fs::write(p, s);
         }
+    }
+
+    /// Enabled pull strategies with their menu labels; never empty, the first is the default.
+    pub fn pull_modes(&self) -> Vec<(&'static str, git_core::ops::PullMode)> {
+        use git_core::ops::PullMode;
+        let all = [
+            (self.pull_merge, "Merge", PullMode::Merge),
+            (self.pull_rebase, "Rebase", PullMode::Rebase),
+            (self.pull_ff, "Fast-Forward", PullMode::FastForwardOnly),
+        ];
+        let v: Vec<_> = all.iter().filter(|a| a.0).map(|a| (a.1, a.2)).collect();
+        if v.is_empty() { vec![("Merge", PullMode::Merge)] } else { v }
     }
 
     pub fn add_recent(&mut self, root: &str) {

@@ -12,7 +12,6 @@ use crate::repo::{RepoView, Tab};
 use crate::settings::Settings;
 use crate::theme::sys;
 use crate::ui::{self, dialogs::Dialog};
-use git_core::ops::PullMode;
 
 /// Toolbar buttons collapse to icons below this window width.
 const COMPACT_WIDTH: f32 = 1100.0;
@@ -64,7 +63,7 @@ pub(super) fn show(
                     *show_settings = true;
                 }
                 quick_create(ui, view);
-                sync_cluster(ui, view, compact);
+                sync_cluster(ui, view, settings, compact);
             });
         });
         ui.add_space(7.0);
@@ -285,7 +284,7 @@ fn view_switcher(ui: &mut egui::Ui, view: &mut RepoView, row: egui::Rect) {
 }
 
 /// Pull / Push / Fetch in one pill, with incoming and outgoing counts.
-fn sync_cluster(ui: &mut egui::Ui, view: &mut RepoView, compact: bool) {
+fn sync_cluster(ui: &mut egui::Ui, view: &mut RepoView, settings: &Settings, compact: bool) {
     let dark = ui.visuals().dark_mode;
     let busy = view.busy.is_some();
     let (ahead, behind, upstream) = view
@@ -318,18 +317,22 @@ fn sync_cluster(ui: &mut egui::Ui, view: &mut RepoView, compact: bool) {
         if push.clicked() {
             ui::request_push(view);
         }
-        egui::Popup::menu(&pull).show(|ui| {
-            for (label, mode) in [
-                ("Pull (merge)", PullMode::Merge),
-                ("Pull (rebase)", PullMode::Rebase),
-                ("Pull (fast-forward only)", PullMode::FastForwardOnly),
-            ] {
-                if ui.button(label).clicked() {
-                    view.run(Op::Pull(mode));
-                    ui.close();
-                }
+        let modes = settings.pull_modes();
+        if let [(_, mode)] = modes[..] {
+            // A single enabled strategy is the default: Pull runs it directly.
+            if pull.clicked() && !busy {
+                view.run(Op::Pull(mode));
             }
-        });
+        } else {
+            egui::Popup::menu(&pull).show(|ui| {
+                for (label, mode) in modes {
+                    if ui.button(format!("Pull ({label})")).clicked() {
+                        view.run(Op::Pull(mode));
+                        ui.close();
+                    }
+                }
+            });
+        }
     });
 }
 

@@ -13,6 +13,9 @@ pub enum Op {
     /// A checkout blocked by local changes, retried after dealing with them:
     /// `rollback` discards them; otherwise they are stashed and re-applied afterwards.
     CheckoutWithChanges { checkout: Box<Op>, rollback: bool },
+    /// Check out `branch` (unless already on it), then run `op` there: history-rewriting
+    /// actions chosen on a branch that is selected but not checked out.
+    OnBranch { branch: String, op: Box<Op> },
     CreateBranch { name: String, start: String },
     DeleteBranch { name: String, force: bool },
     DeleteRemoteBranch { remote: String, branch: String },
@@ -96,7 +99,16 @@ impl Op {
         matches!(
             self,
             Op::Checkout(_) | Op::CheckoutDetached(_) | Op::CheckoutTracking { .. } | Op::CheckoutNewBranch { .. }
+                | Op::OnBranch { .. }
         )
+    }
+
+    /// The operation itself, looking through an `OnBranch` wrapper.
+    pub fn inner(&self) -> &Op {
+        match self {
+            Op::OnBranch { op, .. } => op.inner(),
+            o => o,
+        }
     }
 
     pub fn title(&self) -> String {
@@ -108,6 +120,7 @@ impl Op {
             Op::CheckoutWithChanges { checkout, rollback } => {
                 format!("{} ({})", checkout.title(), if *rollback { "rollback changes" } else { "stash and apply" })
             }
+            Op::OnBranch { branch, op } => format!("{} on {branch}", op.title()),
             Op::CreateBranch { name, .. } => format!("Create branch {name}"),
             Op::DeleteBranch { name, .. } => format!("Delete branch {name}"),
             Op::DeleteRemoteBranch { remote, branch } => format!("Delete {remote}/{branch}"),
@@ -198,6 +211,13 @@ impl Op {
                     let applied = stash::pop(git, "stash@{0}", false)?;
                     Ok(format!("{out}\n{applied}"))
                 }
+            }
+            Op::OnBranch { branch, op } => {
+                let on_it = git.read(&["rev-parse", "--abbrev-ref", "HEAD"]).is_ok_and(|h| h.trim() == branch);
+                if !on_it {
+                    ops::checkout(git, &branch)?;
+                }
+                op.run(git, progress)
             }
             Op::CreateBranch { name, start } => ops::create_branch(git, &name, &start),
             Op::DeleteBranch { name, force } => ops::delete_branch(git, &name, force),

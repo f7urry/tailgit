@@ -183,6 +183,8 @@ pub struct RepoView {
     pub amend: bool,
     pub tab: Tab,
     pub dialog: Option<Dialog>,
+    /// Branch to check out before running the op the open dialog confirms.
+    pub dialog_branch: Option<String>,
     pub conflicts_dialog: Option<ConflictsDialog>,
     /// Mirrors the "Automatically apply non-conflicting changes" setting.
     pub auto_apply_non_conflicting: bool,
@@ -239,6 +241,7 @@ impl RepoView {
             amend: false,
             tab: Tab::Log,
             dialog: None,
+            dialog_branch: None,
             conflicts_dialog: None,
             auto_apply_non_conflicting: false,
             topo_order: false,
@@ -804,7 +807,7 @@ impl RepoView {
                 let prev_drop = self.last_drop.take();
                 if ok {
                     self.notify(true, format!("{title}: done"));
-                    match op {
+                    match op.inner().clone() {
                         Op::DropCommits(ref h) => {
                             let git = &self.jobs.git;
                             let msg = if h.len() == 1 {
@@ -858,7 +861,7 @@ impl RepoView {
                         self.notify(false, format!("Undo drop failed: {first}"));
                     } else {
                         self.notify(false, format!("{title}: {first}"));
-                        if matches!(op, Op::DropCommits(_)) {
+                        if matches!(op.inner(), Op::DropCommits(_)) {
                             self.last_drop = prev_drop;
                         }
                     }

@@ -8,6 +8,7 @@ use log_graph::RowPrint;
 use super::columns::{col_layout, label_prefs};
 use super::header::{header, Columns};
 use super::menus::{multi_menu, row_menu};
+use crate::ops::Op;
 use crate::ui::dialogs::{self, Dialog};
 use super::paint::{paint_graph, paint_pills, paint_subject_and_labels, paint_unpushed};
 use super::{RowAction, LABEL_LINE_H, ROW_H};
@@ -62,9 +63,22 @@ pub fn table(ui: &mut egui::Ui, view: &mut RepoView) {
         }
     }
 
+    // The pane's branch when it is a local branch other than the checkout: menu actions
+    // target it (checking it out first) instead of HEAD.
+    let target = view
+        .log
+        .inputs
+        .branch
+        .as_deref()
+        .and_then(|b| data.refs.local.iter().find(|l| l.name == b))
+        .filter(|l| !l.is_current)
+        .map(|l| (l.name.clone(), l.target.clone()));
+    let head_hash = data.refs.head.hash().map(str::to_string);
     let ctx = RowCtx {
-        head_hash: data.refs.head.hash().map(str::to_string),
-        current: data.refs.head.branch_name().map(str::to_string),
+        tip_hash: target.as_ref().map(|t| t.1.clone()).or_else(|| head_hash.clone()),
+        checkout_first: target.as_ref().map(|t| t.0.clone()),
+        head_hash,
+        current: target.map(|t| t.0).or_else(|| data.refs.head.branch_name().map(str::to_string)),
         repo_state: view.state,
         sel_commits: view.selected_rows().iter().map(|&r| &data.commits[r]).collect(),
         columns,
@@ -105,7 +119,18 @@ pub fn table(ui: &mut egui::Ui, view: &mut RepoView) {
             RowAction::Extend(i) => view.extend_to_row(i),
             RowAction::SelectAll => view.select_all_rows(),
             RowAction::Op(op) => view.run(op),
-            RowAction::Dialog(d) => view.dialog = Some(d),
+            RowAction::Dialog(d) => {
+                view.dialog_branch = None;
+                view.dialog = Some(d);
+            }
+            RowAction::OnBranch(branch, inner) => match *inner {
+                RowAction::Op(op) => view.run(Op::OnBranch { branch, op: Box::new(op) }),
+                RowAction::Dialog(d) => {
+                    view.dialog_branch = Some(branch);
+                    view.dialog = Some(d);
+                }
+                _ => {}
+            },
             RowAction::Copy(s) => ui.ctx().copy_text(s),
             RowAction::EditMessage(hash) => {
                 match git_core::ops::rebase_commits(&view.jobs.git, &hash) {
@@ -145,6 +170,11 @@ pub fn table(ui: &mut egui::Ui, view: &mut RepoView) {
 /// Per-frame state shared by every row.
 struct RowCtx<'a> {
     head_hash: Option<String>,
+    /// Tip of the branch the menu acts on (the pane's branch, else HEAD).
+    tip_hash: Option<String>,
+    /// Branch the menu acts on when it is not checked out: actions check it out first.
+    checkout_first: Option<String>,
+    /// Branch the menu acts on (the pane's branch, else the checkout).
     current: Option<String>,
     repo_state: git_core::repo_state::RepoState,
     /// Commits the context menu acts on when more than one is selected.
@@ -320,9 +350,10 @@ fn handle_interaction(ui: &egui::Ui, ctx: &RowCtx, r: &RowData, resp: egui::Resp
     ))
     .context_menu(|ui| {
         if r.is_sel && ctx.sel_commits.len() > 1 {
-            multi_menu(ui, &ctx.sel_commits, ctx.current.as_deref(), ctx.repo_state, actions);
+            multi_menu(ui, &ctx.sel_commits, ctx.current.as_deref(), ctx.checkout_first.as_deref(), ctx.repo_state, actions);
         } else {
-            row_menu(ui, c, ctx.head_hash.as_deref() == Some(c.hash.as_str()), ctx.current.as_deref(), ctx.repo_state, actions);
+            let is_tip = ctx.tip_hash.as_deref() == Some(c.hash.as_str());
+            row_menu(ui, c, is_tip, ctx.current.as_deref(), ctx.checkout_first.as_deref(), ctx.repo_state, actions);
         }
     });
 }

@@ -146,6 +146,7 @@ pub fn show(ui: &mut egui::Ui, view: &mut RepoView, settings: &mut Settings) {
         split: split.as_deref(),
         remotes: &remotes,
         remote_names: &remote_names,
+        pull_modes: settings.pull_modes(),
     };
 
     egui::ScrollArea::vertical()
@@ -224,6 +225,7 @@ struct Ctx<'a> {
     split: Option<&'a str>,
     remotes: &'a [String],
     remote_names: &'a [String],
+    pull_modes: Vec<(&'static str, git_core::ops::PullMode)>,
 }
 
 /// Uppercase section header with its count (prototype sidebar style).
@@ -486,12 +488,15 @@ fn menu(ui: &mut egui::Ui, item: &Item, ctx: &Ctx, actions: &mut Vec<Action>) {
     ui.spacing_mut().button_padding = egui::vec2(14.0, 6.0);
     let current = ctx.current.unwrap_or("HEAD");
     let name = &item.name;
+    let local = item.kind == RefKind::LocalBranch;
     let mut act = |ui: &mut egui::Ui, label: String, a: Action| {
         if ui.button(label).clicked() {
             actions.push(a);
             ui.close();
         }
     };
+
+    // 1. Checkout / create / inspect.
     if !item.current {
         act(ui, "Checkout".into(), checkout_action(item, ctx));
     }
@@ -505,10 +510,55 @@ fn menu(ui: &mut egui::Ui, item: &Item, ctx: &Ctx, actions: &mut Vec<Action>) {
             checkout: true,
         }),
     );
-    if !item.current && ctx.current.is_some() {
+    act(
+        ui,
+        "Show Diff with Working Tree".into(),
+        Action::WorktreeDiff(if item.kind == RefKind::Tag { name.clone() } else { item.target.clone() }),
+    );
+
+    // 2. Sync with the remote.
+    let mut sync: Vec<(String, Action)> = Vec::new();
+    if local {
+        if item.current {
+            let single = ctx.pull_modes.len() == 1;
+            for (label, mode) in &ctx.pull_modes {
+                let text = if single { "Pull".to_string() } else { format!("Pull ({label})") };
+                sync.push((text, Action::Op(Op::Pull(*mode))));
+            }
+        }
+        if let Some(up) = &item.upstream {
+            if let Some(remote) = ctx.remotes.iter().filter(|r| up.starts_with(&format!("{r}/"))).max_by_key(|r| r.len()) {
+                sync.push((
+                    "Update".into(),
+                    Action::Op(Op::UpdateBranch {
+                        branch: name.clone(),
+                        remote: remote.clone(),
+                        remote_branch: up[remote.len() + 1..].to_string(),
+                        current: item.current,
+                    }),
+                ));
+            }
+        }
+        if let Some(d) = dialogs::push_dialog_for(name, item.upstream.as_deref(), item.ahead, ctx.remotes) {
+            sync.push(("Push…".into(), Action::Dialog(d)));
+        }
+    }
+    if item.kind == RefKind::Tag {
+        for r in ctx.remotes {
+            sync.push((format!("Push Tag to '{r}'"), Action::Op(Op::PushTag { remote: r.clone(), tag: name.clone() })));
+        }
+    }
+    if !sync.is_empty() {
         ui.separator();
-        act(
-            ui,
+        for (label, a) in sync {
+            act(ui, label, a);
+        }
+    }
+
+    // 3. Integrate with the checked-out branch / reset.
+    let mut integrate: Vec<(String, Action)> = Vec::new();
+    if !item.current && ctx.current.is_some() {
+        integrate.push((
             format!("Rebase '{current}' onto '{name}'"),
             Action::Dialog(
                 dialogs::confirm(
@@ -519,98 +569,69 @@ fn menu(ui: &mut egui::Ui, item: &Item, ctx: &Ctx, actions: &mut Vec<Action>) {
                 )
                 .expect("dialog"),
             ),
-        );
-        act(
-            ui,
+        ));
+        integrate.push((
             format!("Merge '{name}' into '{current}'…"),
-            Action::Dialog(Dialog::Merge {
-                branch: name.clone(),
-                no_ff: false,
-                squash: false,
-            }),
-        );
-        act(
-            ui,
+            Action::Dialog(Dialog::Merge { branch: name.clone(), no_ff: false, squash: false }),
+        ));
+        integrate.push((
             format!("Reset '{current}' to '{name}'…"),
-            Action::Dialog(Dialog::Reset {
-                target: name.clone(),
-                label: name.clone(),
-                mode: ResetMode::Mixed,
-            }),
-        );
+            Action::Dialog(Dialog::Reset { target: name.clone(), label: name.clone(), mode: ResetMode::Mixed }),
+        ));
     }
-    act(
-        ui,
-        "Show Diff with Working Tree".into(),
-        Action::WorktreeDiff(if item.kind == RefKind::Tag { name.clone() } else { item.target.clone() }),
-    );
-    ui.separator();
+    if local && item.current {
+        let (target, label) = match &item.upstream {
+            Some(up) => (up.clone(), up.clone()),
+            None => ("HEAD".to_string(), "HEAD".to_string()),
+        };
+        integrate.push((
+            format!("Reset to '{label}'…"),
+            Action::Dialog(Dialog::Reset { target, label, mode: ResetMode::Mixed }),
+        ));
+    }
+    if !integrate.is_empty() {
+        ui.separator();
+        for (label, a) in integrate {
+            act(ui, label, a);
+        }
+    }
+
+    // 4. Upstream tracking.
+    if local {
+        let candidates: Vec<String> = ctx.remote_names.to_vec();
+        if !candidates.is_empty() || item.upstream.is_some() {
+            ui.separator();
+        }
+        if !candidates.is_empty() {
+            act(
+                ui,
+                "Set Upstream…".into(),
+                Action::Dialog(Dialog::SetUpstream {
+                    branch: name.clone(),
+                    upstream: item.upstream.clone().unwrap_or_else(|| {
+                        candidates
+                            .iter()
+                            .find(|c| c.ends_with(&format!("/{name}")))
+                            .cloned()
+                            .unwrap_or_default()
+                    }),
+                    candidates,
+                }),
+            );
+        }
+        if item.upstream.is_some() {
+            act(ui, "Unset Upstream".into(), Action::Op(Op::UnsetUpstream { branch: name.clone() }));
+        }
+    }
+
+    // 5. Rename / delete.
     match item.kind {
         RefKind::LocalBranch => {
-            if item.current {
-                act(ui, "Pull (merge)".into(), Action::Op(Op::Pull(git_core::ops::PullMode::Merge)));
-                act(ui, "Pull (rebase)".into(), Action::Op(Op::Pull(git_core::ops::PullMode::Rebase)));
-            }
-            if let Some(up) = &item.upstream {
-                if let Some(remote) = ctx.remotes.iter().filter(|r| up.starts_with(&format!("{r}/"))).max_by_key(|r| r.len()) {
-                    act(
-                        ui,
-                        "Update".into(),
-                        Action::Op(Op::UpdateBranch {
-                            branch: name.clone(),
-                            remote: remote.clone(),
-                            remote_branch: up[remote.len() + 1..].to_string(),
-                            current: item.current,
-                        }),
-                    );
-                }
-            }
-            if item.current {
-                let (target, label) = match &item.upstream {
-                    Some(up) => (up.clone(), up.clone()),
-                    None => ("HEAD".to_string(), "HEAD".to_string()),
-                };
-                act(
-                    ui,
-                    format!("Reset to '{label}'…"),
-                    Action::Dialog(Dialog::Reset {
-                        target,
-                        label,
-                        mode: ResetMode::Mixed,
-                    }),
-                );
-            }
-            if let Some(d) = dialogs::push_dialog_for(name, item.upstream.as_deref(), item.ahead, ctx.remotes) {
-                act(ui, "Push…".into(), Action::Dialog(d));
-            }
-            let candidates: Vec<String> = ctx.remote_names.to_vec();
-            if !candidates.is_empty() {
-                act(
-                    ui,
-                    "Set Upstream…".into(),
-                    Action::Dialog(Dialog::SetUpstream {
-                        branch: name.clone(),
-                        upstream: item.upstream.clone().unwrap_or_else(|| {
-                            candidates
-                                .iter()
-                                .find(|c| c.ends_with(&format!("/{name}")))
-                                .cloned()
-                                .unwrap_or_default()
-                        }),
-                        candidates,
-                    }),
-                );
-            }
-            if item.upstream.is_some() {
-                act(ui, "Unset Upstream".into(), Action::Op(Op::UnsetUpstream { branch: name.clone() }));
-            }
+            ui.separator();
             act(
                 ui,
                 "Rename…".into(),
-                Action::Dialog(Dialog::RenameBranch {
-                    old: name.clone(),
-                    name: name.clone(),
-                }),
+                Action::Dialog(Dialog::RenameBranch { old: name.clone(), name: name.clone() }),
             );
             if !item.current {
                 act(
@@ -639,16 +660,14 @@ fn menu(ui: &mut egui::Ui, item: &Item, ctx: &Ctx, actions: &mut Vec<Action>) {
         }
         RefKind::RemoteBranch => {
             if let Some(remote) = &item.remote {
+                ui.separator();
                 act(
                     ui,
                     "Delete Remote Branch".into(),
                     Action::Dialog(Dialog::Confirm {
                         title: "Delete Remote Branch".into(),
                         text: format!("Delete '{}' on remote '{remote}'? This affects everyone using that remote.", item.path),
-                        op: Op::DeleteRemoteBranch {
-                            remote: remote.clone(),
-                            branch: item.path.clone(),
-                        },
+                        op: Op::DeleteRemoteBranch { remote: remote.clone(), branch: item.path.clone() },
                         danger: true,
                         ok: "OK".into(),
                     }),
@@ -656,16 +675,7 @@ fn menu(ui: &mut egui::Ui, item: &Item, ctx: &Ctx, actions: &mut Vec<Action>) {
             }
         }
         RefKind::Tag => {
-            for r in ctx.remotes {
-                act(
-                    ui,
-                    format!("Push Tag to '{r}'"),
-                    Action::Op(Op::PushTag {
-                        remote: r.clone(),
-                        tag: name.clone(),
-                    }),
-                );
-            }
+            ui.separator();
             act(
                 ui,
                 "Delete Tag".into(),
@@ -674,12 +684,14 @@ fn menu(ui: &mut egui::Ui, item: &Item, ctx: &Ctx, actions: &mut Vec<Action>) {
                     text: format!("Delete local tag '{name}'?"),
                     op: Op::DeleteTag(name.clone()),
                     danger: true,
-                        ok: "OK".into(),
+                    ok: "OK".into(),
                 }),
             );
         }
         RefKind::Head => {}
     }
+
+    // 6. Favorites / copy.
     ui.separator();
     act(
         ui,

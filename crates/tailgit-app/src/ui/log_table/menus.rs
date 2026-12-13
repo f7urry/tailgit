@@ -13,10 +13,12 @@ pub(super) fn row_menu(
     c: &git_core::log::Commit,
     is_head: bool,
     current: Option<&str>,
+    checkout_first: Option<&str>,
     repo_state: RepoState,
     actions: &mut Vec<RowAction>,
 ) {
     ui.spacing_mut().button_padding = egui::vec2(14.0, 6.0);
+    let on_branch = |a: RowAction| bind(checkout_first, a);
     let short = c.short_hash().to_string();
     let mut act = |ui: &mut egui::Ui, label: &str, a: RowAction| {
         if ui.button(label).clicked() {
@@ -61,11 +63,11 @@ pub(super) fn row_menu(
         }),
     );
     ui.separator();
-    act(ui, "Cherry-Pick", RowAction::Op(Op::CherryPick(vec![c.hash.clone()])));
+    act(ui, "Cherry-Pick", on_branch(RowAction::Op(Op::CherryPick(vec![c.hash.clone()]))));
     act(
         ui,
         "Revert Commit",
-        RowAction::Dialog(
+        on_branch(RowAction::Dialog(
             dialogs::confirm(
                 "Revert Commit",
                 format!("Create a commit that reverts {short} \"{}\"?", c.subject),
@@ -73,11 +75,13 @@ pub(super) fn row_menu(
                 false,
             )
             .expect("dialog"),
-        ),
+        )),
     );
     ui.separator();
     let rewrite_block = if current.is_none() {
         Some("Not on a branch".to_string())
+    } else if let Some(b) = head_only_block(checkout_first) {
+        Some(b)
     } else if c.parents.len() > 1 {
         Some(format!("Selected commit has {} parents", c.parents.len()))
     } else {
@@ -95,7 +99,7 @@ pub(super) fn row_menu(
     };
     let mut extra_action = None;
     let undo_block = if !is_head {
-        Some("Only the current HEAD commit can be undone".to_string())
+        Some("Only the latest commit of the branch can be undone".to_string())
     } else if c.parents.len() != 1 {
         Some(format!("Selected commit has {} parents", c.parents.len()))
     } else {
@@ -109,7 +113,7 @@ pub(super) fn row_menu(
         resp = resp.on_hover_text("Reset to the parent commit; its changes return to the Changes tab");
     }
     if resp.clicked() {
-        undo_action = Some(RowAction::Op(Op::UndoCommit(c.hash.clone())));
+        undo_action = Some(on_branch(RowAction::Op(Op::UndoCommit(c.hash.clone()))));
         ui.close();
     }
     rewrite(ui, "Edit Commit Message…", RowAction::EditMessage(c.hash.clone()), &mut extra_action);
@@ -128,20 +132,21 @@ pub(super) fn row_menu(
         resp = resp.on_disabled_hover_text(reason);
     }
     if resp.clicked() {
-        drop_action = Some(RowAction::Dialog(Dialog::Confirm {
+        drop_action = Some(on_branch(RowAction::Dialog(Dialog::Confirm {
             title: "Drop Commit".into(),
             text: format!("{drop_text}\n\n{short} \"{}\"\n\nThis rewrites history; later commits get new hashes.", c.subject),
             op: Op::DropCommits(vec![c.hash.clone()]),
             danger: true,
             ok: "Drop".into(),
-        }));
+        })));
         ui.close();
     }
     rewrite(ui, "Interactively Rebase from Here…", RowAction::InteractiveRebase(c.hash.clone()), &mut extra_action);
     ui.separator();
-    let mut resp = ui.add_enabled(current.is_some(), egui::Button::new("Push up to Here…"));
-    if current.is_none() {
-        resp = resp.on_disabled_hover_text("Not on a branch");
+    let push_block = if current.is_none() { Some("Not on a branch".to_string()) } else { head_only_block(checkout_first) };
+    let mut resp = ui.add_enabled(push_block.is_none(), egui::Button::new("Push up to Here…"));
+    if let Some(reason) = &push_block {
+        resp = resp.on_disabled_hover_text(reason);
     }
     if resp.clicked() {
         extra_action = Some(RowAction::PushUpTo(c.hash.clone()));
@@ -152,16 +157,16 @@ pub(super) fn row_menu(
         act(
             ui,
             &format!("Reset Current Branch ('{cur}') to Here…"),
-            RowAction::Dialog(Dialog::Reset {
+            on_branch(RowAction::Dialog(Dialog::Reset {
                 target: c.hash.clone(),
                 label: format!("{short} {}", c.subject),
                 mode: ResetMode::Mixed,
-            }),
+            })),
         );
         act(
             ui,
             &format!("Rebase '{cur}' onto Here"),
-            RowAction::Dialog(
+            on_branch(RowAction::Dialog(
                 dialogs::confirm(
                     "Rebase",
                     format!("Rebase '{cur}' onto {short}?"),
@@ -169,16 +174,16 @@ pub(super) fn row_menu(
                     false,
                 )
                 .expect("dialog"),
-            ),
+            )),
         );
         act(
             ui,
             &format!("Merge into '{cur}'…"),
-            RowAction::Dialog(Dialog::Merge {
+            on_branch(RowAction::Dialog(Dialog::Merge {
                 branch: c.hash.clone(),
                 no_ff: false,
                 squash: false,
-            }),
+            })),
         );
     }
     if let Some(a) = extra_action {
@@ -193,6 +198,19 @@ pub(super) fn row_menu(
 }
 
 /// Why history-rewriting ops are unavailable in the current repo state.
+/// Makes `a` run on `branch` (checked out first) when that is not the current checkout.
+fn bind(branch: Option<&str>, a: RowAction) -> RowAction {
+    match branch {
+        Some(b) => RowAction::OnBranch(b.to_string(), Box::new(a)),
+        None => a,
+    }
+}
+
+/// Why a HEAD-only action is unavailable while another branch is the menu's target.
+fn head_only_block(checkout_first: Option<&str>) -> Option<String> {
+    checkout_first.map(|b| format!("Check out '{b}' first"))
+}
+
 fn busy_reason(repo_state: RepoState, what: &str) -> Option<String> {
     let op = match repo_state {
         RepoState::Normal => return None,
@@ -209,6 +227,7 @@ pub(super) fn multi_menu(
     ui: &mut egui::Ui,
     commits: &[&git_core::log::Commit],
     current: Option<&str>,
+    checkout_first: Option<&str>,
     repo_state: RepoState,
     actions: &mut Vec<RowAction>,
 ) {
@@ -259,21 +278,21 @@ pub(super) fn multi_menu(
         ui,
         &format!("Cherry-Pick {n} Commits"),
         busy.clone(),
-        RowAction::Dialog(
+        bind(checkout_first, RowAction::Dialog(
             dialogs::confirm(
                 "Cherry-Pick",
-                format!("Cherry-pick {n} commits onto the current HEAD (oldest first)?\n\n{}", list(10)),
+                format!("Cherry-pick {n} commits onto the target branch (oldest first)?\n\n{}", list(10)),
                 Op::CherryPick(oldest_first),
                 false,
             )
             .expect("dialog"),
-        ),
+        )),
     );
     act(
         ui,
         &format!("Revert {n} Commits"),
         busy,
-        RowAction::Dialog(
+        bind(checkout_first, RowAction::Dialog(
             dialogs::confirm(
                 "Revert Commits",
                 format!("Create {n} commits that revert these (newest first)?\n\n{}", list(10)),
@@ -281,7 +300,7 @@ pub(super) fn multi_menu(
                 false,
             )
             .expect("dialog"),
-        ),
+        )),
     );
     let squash_block = commits
         .iter()
@@ -292,7 +311,7 @@ pub(super) fn multi_menu(
         ui,
         &format!("Squash {n} Commits"),
         squash_block,
-        RowAction::Dialog(Dialog::Confirm {
+        bind(checkout_first, RowAction::Dialog(Dialog::Confirm {
             title: "Squash Commits".into(),
             text: format!(
                 "Squash {n} commits into one at the position of the oldest? Their messages are combined.\n\n{}\n\nThis rewrites history; later commits get new hashes.",
@@ -301,7 +320,7 @@ pub(super) fn multi_menu(
             op: Op::SquashCommits(newest_first.clone()),
             danger: true,
             ok: format!("Squash {n}"),
-        }),
+        })),
     );
     let drop_block = commits
         .iter()
@@ -316,12 +335,12 @@ pub(super) fn multi_menu(
         ui,
         &format!("Drop {n} Commits"),
         drop_block,
-        RowAction::Dialog(Dialog::Confirm {
+        bind(checkout_first, RowAction::Dialog(Dialog::Confirm {
             title: "Drop Commits".into(),
             text: format!("{drop_text}\n\n{}\n\nThis rewrites history; later commits get new hashes.", list(10)),
             op: Op::DropCommits(newest_first),
             danger: true,
             ok: format!("Drop {n}"),
-        }),
+        })),
     );
 }

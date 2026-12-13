@@ -2,14 +2,13 @@
 //! Branch sync summary, uncommitted / outgoing / incoming cards and the changed files.
 
 use eframe::egui::{self, Color32, RichText};
-use git_core::ops::PullMode;
 use git_core::repo_state::RepoState;
 
 use crate::ops::Op;
 use crate::repo::{RepoView, Tab};
 use crate::theme::sys;
 
-pub fn show(ui: &mut egui::Ui, view: &mut RepoView) {
+pub fn show(ui: &mut egui::Ui, view: &mut RepoView, settings: &crate::settings::Settings) {
     let dark = ui.visuals().dark_mode;
     let busy = view.busy.is_some();
     let branch = view.log.data.as_ref().and_then(|d| d.refs.current_branch()).cloned();
@@ -114,7 +113,7 @@ pub fn show(ui: &mut egui::Ui, view: &mut RepoView) {
                 ui.label(RichText::new(fetched).small().weak());
                 ui.horizontal(|ui| {
                     if ui.add_enabled(!busy && upstream.is_some(), small_button("\u{2193} Pull")).clicked() {
-                        action = Some(Action::Run(Op::Pull(PullMode::Merge)));
+                        action = Some(Action::Run(Op::Pull(settings.pull_modes()[0].1)));
                     }
                     if ui.add_enabled(!busy, small_button("\u{27f3} Fetch")).clicked() {
                         action = Some(Action::Run(Op::Fetch));

@@ -23,15 +23,13 @@ pub fn publish(ctx: &egui::Context, s: &Settings) {
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 enum Tab {
     #[default]
-    All,
     Appearance,
     History,
     Other,
 }
 
 /// (tab, icon, icon color variable, label).
-const TABS: [(Tab, &str, &str, &str); 4] = [
-    (Tab::All, "\u{f009}", "blue", "All Preferences"),
+const TABS: [(Tab, &str, &str, &str); 3] = [
     (Tab::Appearance, "\u{f53f}", "purple", "Appearance"),
     (Tab::History, "\u{f017}", "emerald", "History & Graph"),
     (Tab::Other, "\u{f15c}", "orange", "Diff, General & Merge"),
@@ -493,6 +491,31 @@ fn general_card(ui: &mut egui::Ui, s: &mut Settings) {
     });
 }
 
+/// Default pull strategy: the checked ones are offered in every Pull menu.
+fn pull_card(ui: &mut egui::Ui, s: &mut Settings) {
+    card_frame(ui).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            ui.label(RichText::new("Pull strategy").strong().size(13.0).color(v(ui, "text-primary")));
+            caption(ui, "One checked: Pull always uses it. Several checked: Pull menus offer only those.");
+        });
+        ui.add_space(10.0);
+        let checked = [s.pull_merge, s.pull_rebase, s.pull_ff].iter().filter(|b| **b).count();
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 24.0;
+            for (value, label) in [(&mut s.pull_merge, "Merge"), (&mut s.pull_rebase, "Rebase"), (&mut s.pull_ff, "Fast-Forward")] {
+                // At least one strategy must stay checked.
+                let was = *value;
+                check(ui, value, label);
+                if was && checked == 1 {
+                    *value = true;
+                }
+            }
+        });
+    });
+}
+
 /// Restores every preference shown here (keeps recents, favorites, filters and layout).
 fn reset_defaults(s: &mut Settings) {
     let d = Settings::default();
@@ -514,6 +537,9 @@ fn reset_defaults(s: &mut Settings) {
     s.split_orientation = d.split_orientation;
     s.recent_limit = d.recent_limit;
     s.merge_auto_apply = d.merge_auto_apply;
+    s.pull_merge = d.pull_merge;
+    s.pull_rebase = d.pull_rebase;
+    s.pull_ff = d.pull_ff;
 }
 
 fn snapshot(s: &Settings) -> impl PartialEq {
@@ -522,6 +548,7 @@ fn snapshot(s: &Settings) -> impl PartialEq {
         (s.ui_font.clone(), s.ui_font_size, s.text_hinting, s.text_subpixel, s.ui_font_weight),
         (s.diff_font_size, s.diff_marks, s.sort_topo, s.side_by_side, s.recent_limit),
         (s.merge_auto_apply, s.label_position, s.label_style, s.branch_click_split, s.split_orientation),
+        (s.pull_merge, s.pull_rebase, s.pull_ff),
     )
 }
 
@@ -608,7 +635,7 @@ pub fn show(ctx: &egui::Context, open: &mut bool, s: &mut Settings) -> bool {
                 ui.set_width(ui.available_width());
                 ui.spacing_mut().item_spacing.y = 16.0;
                 ui.spacing_mut().interact_size.y = CONTROL_H;
-                if matches!(tab, Tab::All | Tab::Appearance | Tab::Other) {
+                if matches!(tab, Tab::Appearance | Tab::Other) {
                     let min_h = row_height(ui);
                     let mut tallest = 0.0_f32;
                     ui.columns(2, |c| {
@@ -623,10 +650,11 @@ pub fn show(ctx: &egui::Context, open: &mut bool, s: &mut Settings) -> bool {
                         ui.ctx().request_repaint();
                     }
                 }
-                if matches!(tab, Tab::All | Tab::History) {
+                if matches!(tab, Tab::History) {
                     history_card(ui, s);
                 }
-                if matches!(tab, Tab::All | Tab::Other) {
+                if matches!(tab, Tab::Other) {
+                    pull_card(ui, s);
                     general_card(ui, s);
                 }
             });

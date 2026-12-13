@@ -236,8 +236,14 @@ pub fn show(ctx: &egui::Context, view: &mut RepoView) {
     }
     match outcome {
         Outcome::Keep => view.dialog = Some(dialog),
-        Outcome::Close => {}
-        Outcome::Run(op) => view.run(op),
+        Outcome::Close => view.dialog_branch = None,
+        Outcome::Run(op) => {
+            let op = match view.dialog_branch.take() {
+                Some(branch) => Op::OnBranch { branch, op: Box::new(op) },
+                None => op,
+            };
+            view.run(op)
+        }
         Outcome::OpenDiff(request) => view.open_diff(request),
     }
 }
