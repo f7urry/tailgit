@@ -227,10 +227,9 @@ fn paint_background(ui: &egui::Ui, ctx: &RowCtx, r: &RowData, hovered: bool) {
     let painter = ui.painter_at(r.rect);
     let bg = r.rect.shrink2(Vec2::new(2.0, 1.0));
     if r.is_sel {
-        // Soft orange tint with an orange outline.
-        let o = crate::theme::sys::orange(ctx.dark);
-        painter.rect_filled(bg, 6.0, o.gamma_multiply(if ctx.dark { 0.30 } else { 0.28 }));
-        painter.rect_stroke(bg, 6.0, Stroke::new(1.0, o.gamma_multiply(0.45)), egui::StrokeKind::Inside);
+        // Theme's selected-row tint with an outline (`--row-selected-bg` / `--row-selected-border`).
+        painter.rect_filled(bg, 6.0, crate::theme::var(ctx.dark, "row-selected-bg"));
+        painter.rect_stroke(bg, 6.0, Stroke::new(1.0, crate::theme::var(ctx.dark, "row-selected-border")), egui::StrokeKind::Inside);
     } else if hovered {
         painter.rect_filled(bg, 6.0, ui.visuals().widgets.hovered.weak_bg_fill.gamma_multiply(0.5));
     }

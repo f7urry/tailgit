@@ -1,0 +1,65 @@
+/* @name: Crisp */
+/* @mode: light */
+/* Tailgit theme. Every variable is optional: missing ones fall back to this file (light) or modern.css (dark). */
+:root {
+  /* Chrome (gap between islands, toolbar, status bar) */
+  --chrome-bg: #f4f5f7;
+  --window-bg: #ffffff;
+  --window-border: #d1d5db;
+  --border: rgba(0, 0, 0, 0.09);
+
+  /* Sidebar */
+  --sidebar-bg: #f4f5f7;
+  --sidebar-hover: rgba(0, 0, 0, 0.045);
+  --sidebar-active-bg: #ffffff;
+
+  /* Elevated controls (buttons, combo boxes, pills) */
+  --ctrl-bg: #ffffff;
+  --ctrl-hover: #f9fafb;
+  --ctrl-press: #eceef2;
+  --ctrl-border: #dcdfe4;
+  --ctrl-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+  --ctrl-text: #1f2937;
+
+  /* Segmented control */
+  --seg-track-bg: #eceef2;
+  --seg-active-bg: #ffffff;
+
+  /* Content */
+  --content-bg: #ffffff;
+  --elevated-bg: #f6f7f9;
+  --input-bg: #ffffff;
+  --code-bg: #f3f4f6;
+  --row-hover: #f8fafc;
+  --row-selected-bg: #fef3c7;
+  --row-selected-border: #fcd34d;
+  --selection: rgba(0, 122, 255, 0.24);
+  --text-primary: #111827;
+  --text-secondary: #4b5563;
+  --text-muted: #9ca3af;
+  --popover-bg: #ffffff;
+  --popover-border: #e5e7eb;
+  --shadow: rgba(0, 0, 0, 0.18);
+
+  /* Semantic colors */
+  --accent: #007aff;
+  --blue: #007aff;
+  --green: #28a745;
+  --red: #ff3b30;
+  --orange: #ff9500;
+  --yellow: #ffcc00;
+  --purple: #af52de;
+  --teal: #30b0c7;
+  --indigo: #5856d6;
+  --gray: #8e8e93;
+
+  /* Commit graph lanes (cycled) */
+  --graph-1: #5b8def;
+  --graph-2: #e0703c;
+  --graph-3: #3fa66b;
+  --graph-4: #b05fd6;
+  --graph-5: #d14d72;
+  --graph-6: #2fa3b5;
+  --graph-7: #c9a227;
+  --graph-8: #6d6ad8;
+}

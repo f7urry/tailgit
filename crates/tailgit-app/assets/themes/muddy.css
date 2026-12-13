@@ -1,0 +1,36 @@
+/* @name: Muddy */
+/* @mode: light */
+:root {
+  --chrome-bg: #e6e8ed;
+  --window-bg: #ffffff;
+  --window-border: #c8cdd5;
+  --border: rgba(0, 0, 0, 0.12);
+
+  --sidebar-bg: #eceef2;
+  --sidebar-hover: rgba(0, 0, 0, 0.05);
+  --sidebar-active-bg: #dfe3eb;
+
+  --ctrl-bg: #d8dce3;
+  --ctrl-hover: #cfd4dd;
+  --ctrl-press: #c5cad3;
+  --ctrl-border: transparent;
+  --ctrl-shadow: none;
+  --ctrl-text: #1f2937;
+
+  --seg-track-bg: #d8dce3;
+  --seg-active-bg: #ffffff;
+
+  --content-bg: #ffffff;
+  --elevated-bg: #f3f4f6;
+  --input-bg: #ffffff;
+  --code-bg: #eceef2;
+  --row-hover: #f3f4f6;
+  --row-selected-bg: #fde68a;
+  --row-selected-border: #f59e0b;
+  --text-primary: #111827;
+  --text-secondary: #4b5563;
+  --text-muted: #6b7280;
+  --popover-bg: #ffffff;
+  --popover-border: #d1d5db;
+  --shadow: rgba(0, 0, 0, 0.12);
+}

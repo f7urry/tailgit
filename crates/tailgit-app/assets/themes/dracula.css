@@ -1,0 +1,56 @@
+/* @name: Dracula */
+/* @mode: dark */
+:root {
+  --chrome-bg: #21222c;
+  --window-bg: #2c2e3b;
+  --window-border: #44475a;
+  --border: #383a4a;
+
+  --sidebar-bg: #21222c;
+  --sidebar-hover: rgba(255, 255, 255, 0.05);
+  --sidebar-active-bg: #44475a;
+
+  --ctrl-bg: #343746;
+  --ctrl-hover: #3d4051;
+  --ctrl-press: #44475a;
+  --ctrl-border: #44475a;
+  --ctrl-text: #f8f8f2;
+
+  --seg-track-bg: #191a21;
+  --seg-active-bg: #44475a;
+
+  --content-bg: #282a36;
+  --elevated-bg: #303241;
+  --input-bg: #21222c;
+  --code-bg: #303241;
+  --row-hover: #303241;
+  --row-selected-bg: rgba(189, 147, 249, 0.18);
+  --row-selected-border: rgba(189, 147, 249, 0.55);
+  --selection: rgba(189, 147, 249, 0.4);
+  --text-primary: #f8f8f2;
+  --text-secondary: #c8c9d4;
+  --text-muted: #6272a4;
+  --popover-bg: #2c2e3b;
+  --popover-border: #44475a;
+
+  --accent: #bd93f9;
+  --blue: #8be9fd;
+  --green: #50fa7b;
+  --red: #ff5555;
+  --orange: #ffb86c;
+  --yellow: #f1fa8c;
+  --purple: #bd93f9;
+  --teal: #8be9fd;
+  --indigo: #ff79c6;
+  --gray: #6272a4;
+
+  /* Commit graph lanes (cycled) */
+  --graph-1: #bd93f9;
+  --graph-2: #50fa7b;
+  --graph-3: #ff79c6;
+  --graph-4: #8be9fd;
+  --graph-5: #ffb86c;
+  --graph-6: #f1fa8c;
+  --graph-7: #ff5555;
+  --graph-8: #6272a4;
+}

@@ -1,7 +1,7 @@
 //! Painter helpers: commit graph, subject text and ref pills.
 
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Stroke, Vec2};
-use log_graph::{color_rgb, LineEnd, RowPrint};
+use log_graph::{LineEnd, RowPrint};
 
 use super::{LABEL_LINE_H, LANE_W, ROW_H};
 use crate::settings::{LabelPosition, LabelStyle};
@@ -38,13 +38,12 @@ fn lane_x(rect: Rect, lane: usize) -> f32 {
 
 /// Paints one graph row; returns the width used.
 pub(super) fn paint_graph(painter: &egui::Painter, rect: Rect, mid: f32, rp: &RowPrint, is_head: bool, is_merge: bool, dark: bool) -> f32 {
+    let palette = crate::theme::css::palette(dark);
     let color = |id: i32| {
-        let [r, g, b] = color_rgb(id);
-        let c = Color32::from_rgb(r, g, b);
-        if dark {
-            c.gamma_multiply(1.15)
+        if id == 0 {
+            palette.color("gray")
         } else {
-            c
+            palette.color(&format!("graph-{}", (id.unsigned_abs() - 1) % 8 + 1))
         }
     };
     let mut max_lane = rp.lanes.max(1) - 1;

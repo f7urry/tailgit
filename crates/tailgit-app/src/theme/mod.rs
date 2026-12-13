@@ -7,6 +7,7 @@
 //! - Control metrics: 6pt control corners, 10pt window/popover corners,
 //!   soft layered shadows, 8pt spacing grid, 22pt min control height.
 //! - Follows the system appearance (light/dark) automatically.
+//! - Colors come from CSS-variable schemes (see [`css`]): one light and one dark scheme are active.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -16,29 +17,35 @@ use eframe::egui::{
     Stroke, TextStyle, Theme, Vec2, Visuals,
 };
 
-/// macOS system colors (light, dark).
+pub mod css;
+
+/// Semantic accent colors of the active color scheme (light, dark).
 pub mod sys {
     use eframe::egui::Color32;
 
-    const fn rgb(r: u8, g: u8, b: u8) -> Color32 {
-        Color32::from_rgb(r, g, b)
-    }
-    const fn pick(dark: bool, l: Color32, d: Color32) -> Color32 {
-        if dark { d } else { l }
+    fn c(dark: bool, key: &str) -> Color32 {
+        super::css::palette(dark).color(key)
     }
 
-    pub fn blue(dark: bool) -> Color32 { pick(dark, rgb(0, 122, 255), rgb(10, 132, 255)) }
-    pub fn green(dark: bool) -> Color32 { pick(dark, rgb(40, 167, 69), rgb(48, 209, 88)) }
-    pub fn red(dark: bool) -> Color32 { pick(dark, rgb(255, 59, 48), rgb(255, 69, 58)) }
-    pub fn orange(dark: bool) -> Color32 { pick(dark, rgb(255, 149, 0), rgb(255, 159, 10)) }
-    pub fn yellow(dark: bool) -> Color32 { pick(dark, rgb(255, 204, 0), rgb(255, 214, 10)) }
-    pub fn purple(dark: bool) -> Color32 { pick(dark, rgb(175, 82, 222), rgb(191, 90, 242)) }
-    pub fn teal(dark: bool) -> Color32 { pick(dark, rgb(48, 176, 199), rgb(64, 200, 224)) }
-    pub fn indigo(dark: bool) -> Color32 { pick(dark, rgb(88, 86, 214), rgb(94, 92, 230)) }
-    pub fn gray(dark: bool) -> Color32 { pick(dark, rgb(142, 142, 147), rgb(152, 152, 157)) }
+    pub fn blue(dark: bool) -> Color32 { c(dark, "blue") }
+    pub fn green(dark: bool) -> Color32 { c(dark, "green") }
+    pub fn red(dark: bool) -> Color32 { c(dark, "red") }
+    pub fn orange(dark: bool) -> Color32 { c(dark, "orange") }
+    pub fn yellow(dark: bool) -> Color32 { c(dark, "yellow") }
+    pub fn purple(dark: bool) -> Color32 { c(dark, "purple") }
+    pub fn teal(dark: bool) -> Color32 { c(dark, "teal") }
+    pub fn indigo(dark: bool) -> Color32 { c(dark, "indigo") }
+    pub fn gray(dark: bool) -> Color32 { c(dark, "gray") }
+    pub fn accent(dark: bool) -> Color32 { c(dark, "accent") }
+}
+
+/// A color of the active scheme by variable name (without `--`).
+pub fn var(dark: bool, key: &str) -> Color32 {
+    css::palette(dark).color(key)
 }
 
 pub fn install(ctx: &egui::Context, settings: &crate::settings::Settings) {
+    css::select(&settings.light_scheme, &settings.dark_scheme, false);
     install_fonts(ctx, &settings.ui_font, settings.ui_font_weight);
     apply_font_size(ctx, settings.ui_font_size);
     apply_text_options(ctx, settings.text_hinting, settings.text_subpixel);
@@ -52,6 +59,13 @@ pub fn apply_text_options(ctx: &egui::Context, hinting: bool, subpixel: bool) {
             s.visuals.text_options.subpixel_binning = subpixel;
         });
     }
+}
+
+/// Re-selects the color schemes (optionally re-reading the themes folder) and rebuilds both styles.
+pub fn apply_schemes(ctx: &egui::Context, settings: &crate::settings::Settings, reload: bool) {
+    css::select(&settings.light_scheme, &settings.dark_scheme, reload);
+    apply_font_size(ctx, settings.ui_font_size);
+    apply_text_options(ctx, settings.text_hinting, settings.text_subpixel);
 }
 
 pub fn apply_font_size(ctx: &egui::Context, size: f32) {
@@ -103,11 +117,11 @@ pub fn install_fonts(ctx: &egui::Context, ui_font: &str, weight: f32) {
     // Inter (SIL OFL 1.1) is bundled; "System" is SF Pro; anything else is an installed family.
     let system = || load("/System/Library/Fonts/SFNS.ttf").or_else(|| load("/System/Library/Fonts/HelveticaNeue.ttc"));
     let sans = match ui_font {
-        "Inter" => Some(FontData::from_static(include_bytes!("../assets/Inter.ttf"))),
+        "Inter" => Some(FontData::from_static(include_bytes!("../../assets/Inter.ttf"))),
         "System" => system(),
         name => load_family(name),
     }
-    .or_else(|| Some(FontData::from_static(include_bytes!("../assets/Inter.ttf"))))
+    .or_else(|| Some(FontData::from_static(include_bytes!("../../assets/Inter.ttf"))))
     .map(|mut f| {
         // Variable fonts (Inter, SF) honor the weight axis; static fonts ignore it.
         f.tweak.coords = egui::epaint::text::VariationCoords::new([("wght", weight.clamp(100.0, 900.0))]);
@@ -126,7 +140,7 @@ pub fn install_fonts(ctx: &egui::Context, ui_font: &str, weight: f32) {
     // Font Awesome 5 Free Solid (SIL OFL 1.1): icon glyphs in the Private Use Area.
     fonts.font_data.insert(
         "fa".into(),
-        Arc::new(FontData::from_static(include_bytes!("../assets/fa-solid-900.ttf"))),
+        Arc::new(FontData::from_static(include_bytes!("../../assets/fa-solid-900.ttf"))),
     );
     // First in the chain: SF Pro also has legacy glyphs in the PUA (e.g. U+F002
     // is an "fl" ligature), which would otherwise shadow the icons. Font Awesome
@@ -165,46 +179,37 @@ fn style(dark: bool, size: f32) -> egui::Style {
 }
 
 fn visuals(dark: bool) -> Visuals {
+    let p = css::palette(dark);
     let mut v = if dark { Visuals::dark() } else { Visuals::light() };
-    let gray = |g: u8| Color32::from_gray(g);
-    let rgb = Color32::from_rgb;
-    let accent = sys::blue(dark);
+    let accent = p.color("accent");
 
-    // Semantic backgrounds: windowBackground / controlBackground / textBackground.
-    let (window_bg, panel_bg, content_bg, control, control_hover, control_press) = if dark {
-        (rgb(30, 30, 33), rgb(20, 20, 20), rgb(20, 20, 22), rgb(40, 40, 44), rgb(42, 42, 47), rgb(50, 50, 56))
-    } else {
-        (gray(246), gray(236), Color32::WHITE, Color32::WHITE, gray(246), gray(228))
-    };
-    let label = if dark { Color32::from_white_alpha(217) } else { Color32::from_black_alpha(217) };
-    let separator = if dark { rgb(47, 47, 52) } else { Color32::from_black_alpha(26) };
-    let control_border = if dark { Color32::from_white_alpha(20) } else { Color32::from_black_alpha(38) };
+    let (window_bg, panel_bg) = (p.color("window-bg"), p.color("chrome-bg"));
+    let (control, control_hover, control_press) = (p.color("ctrl-bg"), p.color("ctrl-hover"), p.color("ctrl-press"));
+    let label = p.color("text-primary");
+    let separator = p.color("border");
+    let control_border = p.color("ctrl-border");
 
     v.panel_fill = panel_bg;
-    v.window_fill = window_bg;
-    v.extreme_bg_color = content_bg;
-    v.text_edit_bg_color = Some(content_bg);
-    v.faint_bg_color = if dark { Color32::from_white_alpha(6) } else { Color32::from_black_alpha(8) };
-    v.code_bg_color = if dark { rgb(36, 36, 39) } else { gray(240) };
+    v.window_fill = p.color("popover-bg");
+    v.extreme_bg_color = p.color("input-bg");
+    v.text_edit_bg_color = Some(p.color("input-bg"));
+    v.faint_bg_color = p.color("row-hover");
+    v.code_bg_color = p.color("code-bg");
     v.hyperlink_color = accent;
-    v.warn_fg_color = sys::orange(dark);
-    v.error_fg_color = sys::red(dark);
+    v.warn_fg_color = p.color("orange");
+    v.error_fg_color = p.color("red");
     v.weak_text_alpha = 0.55;
 
-    v.selection.bg_fill = if dark {
-        Color32::from_rgba_unmultiplied(10, 132, 255, 140)
-    } else {
-        Color32::from_rgba_unmultiplied(0, 122, 255, 60)
-    };
-    v.selection.stroke = Stroke::new(1.0, if dark { Color32::WHITE } else { accent });
+    v.selection.bg_fill = p.color("selection");
+    v.selection.stroke = Stroke::new(1.0, if dark { label } else { accent });
 
-    // Windows, popovers and menus: rounded, translucent-feeling, soft shadow.
+    // Windows, popovers and menus: rounded, soft shadow (off when `--ctrl-shadow: none`).
     v.window_corner_radius = CornerRadius::same(14);
     v.menu_corner_radius = CornerRadius::same(12);
-    v.window_stroke = Stroke::new(1.0, separator);
-    let shadow_alpha = if dark { 110 } else { 45 };
-    v.window_shadow = Shadow { offset: [0, 8], blur: 28, spread: 0, color: Color32::from_black_alpha(shadow_alpha) };
-    v.popup_shadow = Shadow { offset: [0, 4], blur: 14, spread: 0, color: Color32::from_black_alpha(shadow_alpha) };
+    v.window_stroke = Stroke::new(1.0, p.color("popover-border"));
+    let shadow = if p.shadow { p.color("shadow") } else { Color32::TRANSPARENT };
+    v.window_shadow = Shadow { offset: [0, 8], blur: 28, spread: 0, color: shadow };
+    v.popup_shadow = Shadow { offset: [0, 4], blur: 14, spread: 0, color: shadow };
     v.window_highlight_topmost = false;
 
     let r = CornerRadius::same(6);
@@ -215,6 +220,7 @@ fn visuals(dark: bool) -> Visuals {
     w.noninteractive.fg_stroke = Stroke::new(1.0, label);
     w.noninteractive.corner_radius = r;
 
+    let ctrl_text = p.color("ctrl-text");
     for (wv, fill) in [
         (&mut w.inactive, control),
         (&mut w.hovered, control_hover),
@@ -224,13 +230,12 @@ fn visuals(dark: bool) -> Visuals {
         wv.bg_fill = fill;
         wv.weak_bg_fill = fill;
         wv.bg_stroke = Stroke::new(1.0, control_border);
-        wv.fg_stroke = Stroke::new(1.0, label);
+        wv.fg_stroke = Stroke::new(1.0, ctrl_text);
         wv.corner_radius = r;
         wv.expansion = 0.0;
     }
     // Press feedback is instant and subtle (HIG: respond on press).
-    w.active.fg_stroke = Stroke::new(1.0, if dark { Color32::WHITE } else { Color32::BLACK });
-    w.hovered.bg_stroke = Stroke::new(1.0, control_border);
+    w.active.fg_stroke = Stroke::new(1.0, label);
 
     v.striped = true;
     v.indent_has_left_vline = false;
@@ -242,37 +247,37 @@ fn visuals(dark: bool) -> Visuals {
 
 /// Window background showing between islands.
 pub fn gap_color(dark: bool) -> Color32 {
-    if dark { Color32::from_rgb(20, 20, 20) } else { Color32::from_gray(236) }
+    var(dark, "chrome-bg")
 }
 
 /// Fill of an island (rounded content card).
 pub fn island_color(dark: bool) -> Color32 {
-    if dark { Color32::from_rgb(28, 28, 30) } else { Color32::WHITE }
+    var(dark, "content-bg")
 }
 
 /// Raised surface inside an island (cards, chips).
 pub fn elevated(dark: bool) -> Color32 {
-    if dark { Color32::from_rgb(36, 36, 39) } else { Color32::from_gray(246) }
+    var(dark, "elevated-bg")
 }
 
 /// Background of toolbar pills (segmented control, sync cluster).
 pub fn pill_bg(dark: bool) -> Color32 {
-    if dark { Color32::from_rgb(30, 30, 33) } else { Color32::from_black_alpha(14) }
+    var(dark, "seg-track-bg")
 }
 
 /// Selected segment / pressed pill button.
 pub fn pill_active(dark: bool) -> Color32 {
-    if dark { Color32::from_rgb(46, 46, 51) } else { Color32::WHITE }
+    var(dark, "seg-active-bg")
 }
 
 /// Hovered pill button.
 pub fn pill_hover(dark: bool) -> Color32 {
-    if dark { Color32::from_rgb(42, 42, 47) } else { Color32::from_black_alpha(12) }
+    var(dark, "sidebar-hover")
 }
 
 /// Hairline border around pills and cards.
 pub fn border(dark: bool) -> Color32 {
-    if dark { Color32::from_rgb(42, 42, 45) } else { Color32::from_black_alpha(22) }
+    var(dark, "border")
 }
 
 /// Borderless rounded card with a gap around it (IntelliJ "islands" layout).

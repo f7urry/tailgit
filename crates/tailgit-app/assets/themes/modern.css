@@ -1,0 +1,59 @@
+/* @name: Modern */
+/* @mode: dark */
+/* Default dark theme. Every variable is optional for other dark themes. */
+:root {
+  --chrome-bg: #141416;
+  --window-bg: #1e1e22;
+  --window-border: #2a2a2e;
+  --border: #2a2a2e;
+
+  --sidebar-bg: #161618;
+  --sidebar-hover: rgba(255, 255, 255, 0.05);
+  --sidebar-active-bg: #25252a;
+
+  --ctrl-bg: #222226;
+  --ctrl-hover: #2a2a2f;
+  --ctrl-press: #323238;
+  --ctrl-border: #303036;
+  --ctrl-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --ctrl-text: #f4f4f5;
+
+  --seg-track-bg: #121214;
+  --seg-active-bg: #29292e;
+
+  --content-bg: #1c1c1e;
+  --elevated-bg: #242427;
+  --input-bg: #121214;
+  --code-bg: #242427;
+  --row-hover: #222226;
+  --row-selected-bg: rgba(245, 158, 11, 0.16);
+  --row-selected-border: rgba(245, 158, 11, 0.45);
+  --selection: rgba(10, 132, 255, 0.55);
+  --text-primary: #f4f4f5;
+  --text-secondary: #a1a1aa;
+  --text-muted: #71717a;
+  --popover-bg: #1e1e22;
+  --popover-border: #323238;
+  --shadow: rgba(0, 0, 0, 0.45);
+
+  --accent: #0a84ff;
+  --blue: #0a84ff;
+  --green: #30d158;
+  --red: #ff453a;
+  --orange: #ff9f0a;
+  --yellow: #ffd60a;
+  --purple: #bf5af2;
+  --teal: #40c8e0;
+  --indigo: #5e5ce6;
+  --gray: #98989d;
+
+  /* Commit graph lanes (cycled) */
+  --graph-1: #6ea8fe;
+  --graph-2: #ff9f5a;
+  --graph-3: #5fd38d;
+  --graph-4: #c58af9;
+  --graph-5: #ff6b8b;
+  --graph-6: #4fd1e0;
+  --graph-7: #f2c94c;
+  --graph-8: #8b88ff;
+}

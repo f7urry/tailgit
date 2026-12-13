@@ -113,10 +113,11 @@ fn repo_switcher(ui: &mut egui::Ui, view: &mut RepoView, settings: &mut Settings
         .add(egui::Button::new(job).frame_when_inactive(false).corner_radius(8.0).min_size(egui::vec2(0.0, 28.0)))
         .on_hover_text(format!("{}\nSwitch repository", view.root));
     egui::Popup::menu(&resp).show(|ui| {
-        ui.set_min_width(260.0);
+        ui.set_width(260.0);
         ui.label(ui::branch_tree::section_title(ui, "Recent repositories", settings.recent.len()));
         ui.add_space(2.0);
-        for root in settings.recent.clone().iter().take(10) {
+        let mut remove: Option<String> = None;
+        for root in settings.recent.clone().iter().take(settings.recent_limit) {
             let path = std::path::Path::new(root);
             let short = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| root.clone());
             let current = *root == view.root;
@@ -126,15 +127,36 @@ fn repo_switcher(ui: &mut egui::Ui, view: &mut RepoView, settings: &mut Settings
             if current {
                 job.append("  \u{f00c}", 0.0, egui::TextFormat::simple(egui::FontId::proportional(11.0), sys::blue(ui.visuals().dark_mode)));
             }
-            job.append(&format!("\n{}", tilde(root)), 0.0, egui::TextFormat::simple(egui::FontId::monospace(10.5), ui.visuals().weak_text_color()));
-            if ui.add(egui::Button::selectable(current, job)).clicked() {
-                if !current {
-                    *open_request = Some(PathBuf::from(root));
+            let full = tilde(root);
+            let n = full.chars().count();
+            let shown = if n > 32 { format!("…{}", full.chars().skip(n - 31).collect::<String>()) } else { full };
+            job.append(&format!("\n{shown}"), 0.0, egui::TextFormat::simple(egui::FontId::monospace(10.5), ui.visuals().weak_text_color()));
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                let x_w = 26.0;
+                let w = ui.available_width() - x_w - 2.0;
+                if ui.add(egui::Button::selectable(current, (job, egui::Atom::grow())).min_size(egui::vec2(w, 0.0))).clicked() {
+                    if !current {
+                        *open_request = Some(PathBuf::from(root));
+                    }
+                    ui.close();
                 }
-                ui.close();
-            }
+                if ui
+                    .add_sized([x_w, 36.0], egui::Button::new("\u{f00d}").frame(false))
+                    .on_hover_text("Remove from recent")
+                    .clicked()
+                {
+                    remove = Some(root.clone());
+                }
+            });
+        }
+        if let Some(r) = remove {
+            settings.remove_recent(&r);
         }
         ui.separator();
+        if !settings.recent.is_empty() && ui.button("\u{f1f8}  Clear All History").clicked() {
+            settings.clear_recent();
+        }
         if ui.button("\u{f067}  Open Local Repository\u{2026}").clicked() {
             if let Some(p) = rfd::FileDialog::new().pick_folder() {
                 *open_request = Some(p);

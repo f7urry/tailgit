@@ -9,6 +9,9 @@ use serde::{Deserialize, Serialize};
 pub struct Settings {
     #[serde(default)]
     pub recent: Vec<String>,
+    /// Maximum number of recent folders kept and shown.
+    #[serde(default = "default_recent_limit")]
+    pub recent_limit: usize,
     /// Repository root -> favorite ref names (e.g. `main`, `origin/main`).
     #[serde(default)]
     pub favorites: BTreeMap<String, BTreeSet<String>>,
@@ -25,6 +28,12 @@ pub struct Settings {
     pub conflicts_group_by_dir: bool,
     #[serde(default)]
     pub appearance: Appearance,
+    /// Color scheme used in light appearance (a CSS theme name, see `theme::css`).
+    #[serde(default = "default_light_scheme")]
+    pub light_scheme: String,
+    /// Color scheme used in dark appearance.
+    #[serde(default = "default_dark_scheme")]
+    pub dark_scheme: String,
     /// Interface font family: "Inter" (bundled), "System" (SF Pro) or any installed family.
     #[serde(default = "default_ui_font")]
     pub ui_font: String,
@@ -124,9 +133,12 @@ impl LogColumns {
 }
 
 fn default_ui_font() -> String { "Inter".into() }
+fn default_light_scheme() -> String { crate::theme::css::DEFAULT_LIGHT.into() }
+fn default_dark_scheme() -> String { crate::theme::css::DEFAULT_DARK.into() }
 fn default_ui_font_weight() -> f32 { 450.0 }
 fn default_ui_font_size() -> f32 { 13.0 }
 fn default_diff_font_size() -> f32 { 12.5 }
+fn default_recent_limit() -> usize { 10 }
 fn yes() -> bool { true }
 fn default_quick_open_size() -> [f32; 2] { [640.0, 520.0] }
 
@@ -217,8 +229,14 @@ impl Settings {
     pub fn add_recent(&mut self, root: &str) {
         self.recent.retain(|r| r != root);
         self.recent.insert(0, root.to_string());
-        self.recent.truncate(12);
+        self.recent.truncate(self.recent_limit.clamp(1, 30));
         self.save();
+    }
+
+    /// Applies a changed `recent_limit` to the stored list.
+    pub fn trim_recent(&mut self) {
+        self.recent_limit = self.recent_limit.clamp(1, 30);
+        self.recent.truncate(self.recent_limit);
     }
 
     pub fn remove_recent(&mut self, root: &str) {

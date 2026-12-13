@@ -1,0 +1,56 @@
+/* @name: Monokai */
+/* @mode: dark */
+:root {
+  --chrome-bg: #1e1f1c;
+  --window-bg: #2d2e2a;
+  --window-border: #3e3d32;
+  --border: #3e3d32;
+
+  --sidebar-bg: #1e1f1c;
+  --sidebar-hover: rgba(255, 255, 255, 0.05);
+  --sidebar-active-bg: #3e3d32;
+
+  --ctrl-bg: #34352f;
+  --ctrl-hover: #3e3d32;
+  --ctrl-press: #49483e;
+  --ctrl-border: #49483e;
+  --ctrl-text: #f8f8f2;
+
+  --seg-track-bg: #1a1a17;
+  --seg-active-bg: #49483e;
+
+  --content-bg: #272822;
+  --elevated-bg: #31322c;
+  --input-bg: #1e1f1c;
+  --code-bg: #31322c;
+  --row-hover: #31322c;
+  --row-selected-bg: rgba(230, 219, 116, 0.16);
+  --row-selected-border: rgba(230, 219, 116, 0.5);
+  --selection: rgba(102, 217, 239, 0.35);
+  --text-primary: #f8f8f2;
+  --text-secondary: #cfcfc2;
+  --text-muted: #75715e;
+  --popover-bg: #2d2e2a;
+  --popover-border: #49483e;
+
+  --accent: #66d9ef;
+  --blue: #66d9ef;
+  --green: #a6e22e;
+  --red: #f92672;
+  --orange: #fd971f;
+  --yellow: #e6db74;
+  --purple: #ae81ff;
+  --teal: #66d9ef;
+  --indigo: #ae81ff;
+  --gray: #75715e;
+
+  /* Commit graph lanes (cycled) */
+  --graph-1: #66d9ef;
+  --graph-2: #a6e22e;
+  --graph-3: #f92672;
+  --graph-4: #fd971f;
+  --graph-5: #ae81ff;
+  --graph-6: #e6db74;
+  --graph-7: #a1efe4;
+  --graph-8: #f8f8f2;
+}

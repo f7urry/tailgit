@@ -446,7 +446,7 @@ pub fn show_tree(
                 ui.weak("No recent folders");
             }
             let mut remove: Option<String> = None;
-            for r in settings.recent.iter().take(5) {
+            for r in settings.recent.iter().take(settings.recent_limit) {
                 let name = Path::new(r)
                     .file_name()
                     .map(|n| n.to_string_lossy().into_owned())
