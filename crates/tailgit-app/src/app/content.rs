@@ -227,20 +227,21 @@ fn split_logs(ui: &mut egui::Ui, view: &mut RepoView, orientation: SplitOrientat
 /// Caption above a split pane: branch icon, caption and branch name; returns true when closed.
 fn pane_label(ui: &mut egui::Ui, caption: &str, branch: &str, color: egui::Color32, closable: bool) -> bool {
     let mut close = false;
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 6.0;
-        ui.label(egui::RichText::new("\u{f126}").color(color));
-        ui.label(egui::RichText::new(caption).weak());
-        ui.label(egui::RichText::new(branch).strong().color(color));
-        if closable {
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.add(egui::Button::new("\u{f00d}").frame(false)).on_hover_text("Close split panel").clicked() {
-                    close = true;
-                }
-            });
-        }
+    egui::Frame::new().inner_margin(egui::Margin { left: 12, right: 12, top: 10, bottom: 8 }).show(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            ui.label(egui::RichText::new("\u{f126}").color(color));
+            ui.label(egui::RichText::new(caption).weak());
+            ui.label(egui::RichText::new(branch).strong().color(color));
+            if closable {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.add(egui::Button::new("\u{f00d}").frame(false)).on_hover_text("Close split panel").clicked() {
+                        close = true;
+                    }
+                });
+            }
+        });
     });
-    ui.add_space(2.0);
     close
 }
 
