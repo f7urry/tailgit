@@ -33,4 +33,18 @@
   --popover-bg: #ffffff;
   --popover-border: #d1d5db;
   --shadow: rgba(0, 0, 0, 0.12);
+
+  --toolbar-bg: #e6e8ed;
+  --toolbar-border: #d1d5db;
+  --sidebar-border: #d5d9e2;
+  --ctrl-divider: #c5cad3;
+  --seg-track-border: transparent;
+  --seg-inactive-text: #4b5563;
+  --filterbar-bg: #f3f4f6;
+  --filterbar-border: #d1d5db;
+  --input-border: #d1d5db;
+  --filter-pill-bg: #dbeafe;
+  --filter-pill-text: #1e40af;
+  --filter-pill-border: transparent;
+  --status-bg: #e6e8ed;
 }

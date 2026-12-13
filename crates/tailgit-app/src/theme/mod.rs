@@ -35,6 +35,7 @@ pub mod sys {
     pub fn purple(dark: bool) -> Color32 { c(dark, "purple") }
     pub fn teal(dark: bool) -> Color32 { c(dark, "teal") }
     pub fn indigo(dark: bool) -> Color32 { c(dark, "indigo") }
+    #[allow(dead_code)]
     pub fn gray(dark: bool) -> Color32 { c(dark, "gray") }
     pub fn accent(dark: bool) -> Color32 { c(dark, "accent") }
 }
@@ -245,11 +246,6 @@ fn visuals(dark: bool) -> Visuals {
     v
 }
 
-/// Window background showing between islands.
-pub fn gap_color(dark: bool) -> Color32 {
-    var(dark, "chrome-bg")
-}
-
 /// Fill of an island (rounded content card).
 pub fn island_color(dark: bool) -> Color32 {
     var(dark, "content-bg")
@@ -270,27 +266,23 @@ pub fn pill_active(dark: bool) -> Color32 {
     var(dark, "seg-active-bg")
 }
 
-/// Hovered pill button.
-pub fn pill_hover(dark: bool) -> Color32 {
-    var(dark, "sidebar-hover")
-}
-
 /// Hairline border around pills and cards.
 pub fn border(dark: bool) -> Color32 {
     var(dark, "border")
 }
 
-/// Borderless rounded card with a gap around it (IntelliJ "islands" layout).
-/// `outer` is the gap on each side: (left, right, top, bottom).
-pub fn island(dark: bool, outer: (i8, i8, i8, i8)) -> egui::Frame {
-    egui::Frame::new()
-        .fill(island_color(dark))
-        .corner_radius(CornerRadius::same(10))
-        .inner_margin(Margin::same(8))
-        .outer_margin(Margin { left: outer.0, right: outer.1, top: outer.2, bottom: outer.3 })
+/// Flat content pane (prototype layout): panes sit edge to edge, separated by panel hairlines.
+/// `_outer` is kept for call sites written for the old gapped "islands" layout and is ignored.
+pub fn island(dark: bool, _outer: (i8, i8, i8, i8)) -> egui::Frame {
+    egui::Frame::new().fill(island_color(dark)).inner_margin(Margin::same(8))
+}
+
+/// Edge-to-edge content pane without padding (commit log: filter bar and table run full width).
+pub fn flat(dark: bool) -> egui::Frame {
+    egui::Frame::new().fill(island_color(dark))
 }
 
 /// Frame for chrome bars (toolbar, status bar) that sit directly on the gap.
 pub fn chrome(dark: bool) -> egui::Frame {
-    egui::Frame::new().fill(gap_color(dark)).inner_margin(Margin::symmetric(8, 2))
+    egui::Frame::new().fill(var(dark, "status-bg")).inner_margin(Margin::symmetric(14, 0))
 }

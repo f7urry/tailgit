@@ -141,7 +141,7 @@ impl eframe::App for TailApp {
         }
 
         let dark = ui.visuals().dark_mode;
-        ui.painter().rect_filled(ui.ctx().content_rect(), 0.0, crate::theme::gap_color(dark));
+        ui.painter().rect_filled(ui.ctx().content_rect(), 0.0, crate::theme::island_color(dark));
         let mut show_sidebar = self.show_sidebar;
         let mut show_details = self.show_details;
 

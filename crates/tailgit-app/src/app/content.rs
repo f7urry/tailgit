@@ -9,16 +9,6 @@ use crate::repo::{RepoView, Tab};
 use crate::settings::{Settings, SplitOrientation};
 use crate::ui::{self, PaneLayout};
 
-/// Three-dot grip drawn in the gap between two resizable panes.
-fn grip(ui: &egui::Ui, center: egui::Pos2, vertical: bool, dark: bool) {
-    let color = if dark { egui::Color32::from_gray(120) } else { egui::Color32::from_gray(150) };
-    for k in -1..=1 {
-        let off = k as f32 * 6.0;
-        let pos = if vertical { center + egui::vec2(0.0, off) } else { center + egui::vec2(off, 0.0) };
-        ui.painter().circle_filled(pos, 1.6, color);
-    }
-}
-
 /// Full-height branch sidebar (Fork / Finder layout), under the window controls.
 pub(super) fn sidebar_panel(
     ui: &mut egui::Ui,
@@ -58,7 +48,7 @@ pub(super) fn sidebar_panel(
             });
         let r = resp.response.rect;
         // Hairline right border, full window height.
-        ui.painter().vline(r.right() - 0.5, r.y_range(), egui::Stroke::new(1.0, crate::theme::var(dark, "window-border").gamma_multiply(0.6)));
+        ui.painter().vline(r.right() - 0.5, r.y_range(), egui::Stroke::new(1.0, crate::theme::var(dark, "sidebar-border")));
     }
 }
 
@@ -82,20 +72,18 @@ pub(super) fn tab_panels(
             let prev_main = view.log.selected_hash.clone();
             let prev_split = view.split.as_ref().and_then(|s| s.selected_hash.clone());
             if lay == PaneLayout::All && show_details {
-                let out = egui::Panel::right("details")
+                egui::Panel::right("details")
                     .frame(isl((3, 6, 0, 3)))
-                    .show_separator_line(false)
+                    .show_separator_line(true)
                     .resizable(true)
                     .default_size(380.0)
                     .show(ui, |ui| ui::details::show(ui, view));
-                let r = out.response.rect;
-                grip(ui, egui::pos2(r.left(), r.center().y), true, dark);
             }
             if view.diff.is_some() {
                 let mut keep = true;
-                let r = egui::Panel::bottom("log_diff")
+                egui::Panel::bottom("log_diff")
                     .frame(isl((3, 3, 3, 3)))
-                    .show_separator_line(false)
+                    .show_separator_line(true)
                     .resizable(true)
                     .default_size(320.0)
                     .show(ui, |ui| {
@@ -106,24 +94,18 @@ pub(super) fn tab_panels(
                             settings.side_by_side = sbs;
                             settings.save();
                         }
-                    })
-                    .response
-                    .rect;
-                grip(ui, egui::pos2(r.center().x, r.top() + 1.5), false, dark);
+                    });
                 if !keep {
                     view.diff = None;
                 }
             }
             if view.split.is_some() {
-                // Split view: each log gets its own island card, so the central panel is just a gap.
-                let gap = egui::Frame::new().outer_margin(egui::Margin { left: 3, right: 3, top: 0, bottom: 3 });
-                egui::CentralPanel::default().frame(gap).show(ui, |ui| {
+                egui::CentralPanel::default().frame(egui::Frame::new()).show(ui, |ui| {
                     split_logs(ui, view, settings.split_orientation, dark);
                 });
             } else {
-                egui::CentralPanel::default().frame(isl((3, 3, 0, 3))).show(ui, |ui| {
+                egui::CentralPanel::default().frame(crate::theme::flat(dark)).show(ui, |ui| {
                     ui::log_table::filter_bar(ui, view);
-                    ui.add_space(4.0);
                     ui::log_table::table(ui, view);
                 });
             }
@@ -143,15 +125,12 @@ pub(super) fn tab_panels(
             if lay == PaneLayout::Center {
                 egui::CentralPanel::default().frame(isl((6, 6, 0, 3))).show(ui, |ui| list(ui, view));
             } else if lay == PaneLayout::All {
-                let r = egui::Panel::left("tab_left")
+                egui::Panel::left("tab_left")
                     .frame(isl((3, 3, 0, 3)))
-                    .show_separator_line(false)
+                    .show_separator_line(true)
                     .resizable(true)
                     .default_size(440.0)
-                    .show(ui, |ui| list(ui, view))
-                    .response
-                    .rect;
-                grip(ui, egui::pos2(r.right(), r.center().y), true, dark);
+                    .show(ui, |ui| list(ui, view));
             }
             let mut action = None;
             if lay != PaneLayout::Center {
@@ -186,14 +165,12 @@ pub(super) fn tab_panels(
         }
         Tab::Folder => {
             if lay == PaneLayout::All {
-                let out = egui::Panel::right("folder_tree")
+                egui::Panel::right("folder_tree")
                     .frame(isl((3, 6, 0, 3)))
-                    .show_separator_line(false)
+                    .show_separator_line(true)
                     .resizable(true)
                     .default_size(320.0)
                     .show(ui, |ui| ui::folder_panel::show_tree(ui, view, settings, open_request));
-                let r = out.response.rect;
-                grip(ui, egui::pos2(r.left(), r.center().y), true, dark);
             }
             egui::CentralPanel::default().frame(isl((3, 3, 0, 3))).show(ui, |ui| {
                 if view.folder.open_file.is_none() {
@@ -219,9 +196,9 @@ fn split_logs(ui: &mut egui::Ui, view: &mut RepoView, orientation: SplitOrientat
             (0, 0, 6, 0),
         ),
     };
-    let r = panel
+    panel
         .resizable(true)
-        .show_separator_line(false)
+        .show_separator_line(true)
         .frame(crate::theme::island(dark, margin))
         .show(ui, |ui| {
             ui.push_id("split_pane", |ui| {
@@ -229,16 +206,9 @@ fn split_logs(ui: &mut egui::Ui, view: &mut RepoView, orientation: SplitOrientat
                 close = pane_label(ui, "Selected branch", &branch, crate::theme::sys::blue(dark), true);
                 split_table(ui, view);
             });
-        })
-        .response
-        .rect;
-    match orientation {
-        SplitOrientation::Vertical => grip(ui, egui::pos2(r.left() + 3.0, r.center().y), true, dark),
-        SplitOrientation::Horizontal => grip(ui, egui::pos2(r.center().x, r.top() + 3.0), false, dark),
-    }
-    egui::CentralPanel::default().frame(crate::theme::island(dark, (0, 0, 0, 0))).show(ui, |ui| {
+        });
+    egui::CentralPanel::default().frame(crate::theme::flat(dark)).show(ui, |ui| {
         ui::log_table::filter_bar(ui, view);
-        ui.add_space(4.0);
         ui.push_id("main_pane", |ui| {
             let current = view.log.data.as_ref().and_then(|d| d.refs.head.branch_name()).unwrap_or("HEAD").to_string();
             let shown = view.log.inputs.branch.clone().unwrap_or_else(|| "All branches".into());

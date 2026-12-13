@@ -52,9 +52,14 @@ pub(super) fn state_banner(ui: &mut egui::Ui, view: &mut RepoView, dark: bool) {
 /// Bottom bar (output toggle, notices, undo, pane toggles, repo path) plus the output panel.
 pub(super) fn status_bar(ui: &mut egui::Ui, view: &mut RepoView, dark: bool, show_sidebar: &mut bool, show_details: &mut bool) {
     let isl = |o| crate::theme::island(dark, o);
-    egui::Panel::bottom("status_bar").frame(crate::theme::chrome(dark)).show_separator_line(false).show(ui, |ui| {
-        ui.horizontal(|ui| {
-            ui.toggle_value(&mut view.show_output, "Output");
+    let bar = egui::Panel::bottom("status_bar").frame(crate::theme::chrome(dark)).exact_size(28.0).show_separator_line(false).show(ui, |ui| {
+        ui.horizontal_centered(|ui| {
+            let secondary = crate::theme::var(dark, "text-secondary");
+            let out_c = if view.show_output { crate::theme::var(dark, "text-primary") } else { secondary };
+            let output = ui.add(egui::Button::new(RichText::new("Output").size(11.5).color(out_c)).frame(false));
+            if output.on_hover_text("Toggle the Git output console").clicked() {
+                view.show_output = !view.show_output;
+            }
             if let Some((ok, text, _)) = &view.notice {
                 let color = if *ok { crate::theme::sys::green(ui.visuals().dark_mode) } else { crate::theme::sys::red(ui.visuals().dark_mode) };
                 ui.label(RichText::new(text).color(color));
@@ -81,10 +86,13 @@ pub(super) fn status_bar(ui: &mut egui::Ui, view: &mut RepoView, dark: bool, sho
                     ui::open_terminal(&view.root);
                 }
                 ui.add_space(6.0);
-                ui.add(egui::Label::new(RichText::new(&view.root).weak()).truncate());
+                let muted = crate::theme::var(dark, "text-muted");
+                ui.add(egui::Label::new(RichText::new(&view.root).monospace().size(10.5).color(muted)).truncate());
             });
         });
     });
+    let r = bar.response.rect;
+    ui.painter().hline(r.x_range(), r.top() + 0.5, egui::Stroke::new(1.0, crate::theme::var(dark, "toolbar-border")));
     if view.show_output {
         egui::Panel::bottom("output")
             .frame(isl((6, 6, 3, 3)))

@@ -53,4 +53,20 @@
   --graph-6: #e6db74;
   --graph-7: #a1efe4;
   --graph-8: #f8f8f2;
+
+  --toolbar-bg: #2d2e2a;
+  --toolbar-border: #3e3d32;
+  --sidebar-border: #3e3d32;
+  --ctrl-divider: #49483e;
+  --seg-track-border: #3e3d32;
+  --seg-inactive-text: #cfcfc2;
+  --filterbar-bg: #272822;
+  --filterbar-border: #3e3d32;
+  --input-border: #49483e;
+  --filter-pill-bg: rgba(102, 217, 239, 0.16);
+  --filter-pill-text: #66d9ef;
+  --filter-pill-border: rgba(102, 217, 239, 0.4);
+  --status-bg: #1e1f1c;
+  --sky: #66d9ef;
+  --emerald: #a6e22e;
 }

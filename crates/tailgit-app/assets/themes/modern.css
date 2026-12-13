@@ -2,7 +2,7 @@
 /* @mode: dark */
 /* Default dark theme. Every variable is optional for other dark themes. */
 :root {
-  --chrome-bg: #141416;
+  --chrome-bg: #161618;
   --window-bg: #1e1e22;
   --window-border: #2a2a2e;
   --border: #2a2a2e;
@@ -21,7 +21,7 @@
   --seg-track-bg: #121214;
   --seg-active-bg: #29292e;
 
-  --content-bg: #1c1c1e;
+  --content-bg: #141416;
   --elevated-bg: #242427;
   --input-bg: #121214;
   --code-bg: #242427;
@@ -56,4 +56,23 @@
   --graph-6: #4fd1e0;
   --graph-7: #f2c94c;
   --graph-8: #8b88ff;
+
+  /* Navigation chrome (toolbar, filter bar, status bar) */
+  --toolbar-bg: #19191c;
+  --toolbar-border: #252529;
+  --sidebar-border: #252529;
+  --ctrl-divider: #303036;
+  --seg-track-border: #26262b;
+  --seg-inactive-text: #a1a1aa;
+  --filterbar-bg: #161618;
+  --filterbar-border: #252529;
+  --input-border: #2c2c32;
+  --filter-pill-bg: rgba(59, 130, 246, 0.16);
+  --filter-pill-text: #93c5fd;
+  --filter-pill-border: rgba(59, 130, 246, 0.3);
+  --status-bg: #161618;
+  --badge-bg: rgba(245, 158, 11, 0.15);
+  --badge-text: #fcd34d;
+  --sky: #38bdf8;
+  --emerald: #34d399;
 }

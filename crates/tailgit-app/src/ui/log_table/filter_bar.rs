@@ -36,39 +36,137 @@ fn date_field(ui: &mut egui::Ui, id: &str, value: &mut String) {
     });
 }
 
+
+fn v(dark: bool, key: &str) -> egui::Color32 {
+    crate::theme::var(dark, key)
+}
+
+/// Single-line rich label: (text, font, color) runs.
+fn job(runs: &[(&str, egui::FontId, egui::Color32)]) -> egui::text::LayoutJob {
+    let mut j = egui::text::LayoutJob::default();
+    for (t, f, c) in runs {
+        let mut fmt = egui::TextFormat::simple(f.clone(), *c);
+        fmt.valign = egui::Align::Center;
+        j.append(t, 0.0, fmt);
+    }
+    j
+}
+
+/// Elevated control button (`th-ctrl`), or the soft-blue pill when `pill` (active filters).
+fn ctrl_button(ui: &mut egui::Ui, text: egui::text::LayoutJob, pill: bool) -> egui::Response {
+    let dark = ui.visuals().dark_mode;
+    let (fill, stroke, hover) = if pill {
+        (v(dark, "filter-pill-bg"), v(dark, "filter-pill-border"), v(dark, "filter-pill-bg"))
+    } else {
+        (v(dark, "ctrl-bg"), v(dark, "ctrl-border"), v(dark, "ctrl-hover"))
+    };
+    ui.scope(|ui| {
+        let w = &mut ui.visuals_mut().widgets;
+        w.hovered.weak_bg_fill = hover;
+        w.hovered.bg_stroke = egui::Stroke::new(1.0, stroke);
+        w.active.bg_stroke = egui::Stroke::new(1.0, stroke);
+        w.open.bg_stroke = egui::Stroke::new(1.0, stroke);
+        ui.spacing_mut().button_padding = egui::vec2(10.0, 4.0);
+        ui.add(egui::Button::new(text).fill(fill).stroke(egui::Stroke::new(1.0, stroke)).corner_radius(6.0).min_size(egui::vec2(0.0, 26.0)))
+    })
+    .inner
+}
+
+/// Frameless monospace toggle (`.*`, `Cc`): hover tint, blue pill when on.
+fn text_toggle(ui: &mut egui::Ui, on: &mut bool, label: &str, tip: &str) -> bool {
+    let dark = ui.visuals().dark_mode;
+    let color = if *on { v(dark, "filter-pill-text") } else { v(dark, "text-secondary") };
+    let g = ui.painter().layout_no_wrap(label.to_string(), egui::FontId::monospace(11.0), color);
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(g.size().x + 12.0, 26.0), egui::Sense::click());
+    let bg = egui::Rect::from_center_size(rect.center(), egui::vec2(rect.width(), 22.0));
+    if *on {
+        ui.painter().rect_filled(bg, 4.0, v(dark, "filter-pill-bg"));
+    } else if resp.hovered() {
+        ui.painter().rect_filled(bg, 4.0, v(dark, "sidebar-hover"));
+    }
+    ui.painter().galley(rect.center() - g.size() / 2.0, g, color);
+    let resp = resp.on_hover_text(tip);
+    if resp.clicked() {
+        *on = !*on;
+    }
+    resp.clicked()
+}
+
+/// "Text or hash" search: white input, 6px corners, leading magnifier.
+fn search_box(ui: &mut egui::Ui, text: &mut String) -> egui::Response {
+    let dark = ui.visuals().dark_mode;
+    let resp = ui
+        .scope(|ui| {
+            let w = &mut ui.visuals_mut().widgets;
+            for s in [&mut w.inactive, &mut w.hovered] {
+                s.corner_radius = egui::CornerRadius::same(6);
+                s.bg_stroke = egui::Stroke::new(1.0, v(dark, "input-border"));
+            }
+            w.active.corner_radius = egui::CornerRadius::same(6);
+            ui.visuals_mut().extreme_bg_color = v(dark, "input-bg");
+            ui.add(
+                egui::TextEdit::singleline(text)
+                    .hint_text("Text or hash")
+                    .font(egui::FontId::proportional(12.0))
+                    .margin(egui::Margin { left: 30, right: 8, top: 5, bottom: 5 })
+                    .desired_width(240.0 - 38.0),
+            )
+        })
+        .inner;
+    ui.painter().text(
+        resp.rect.left_center() + egui::vec2(15.0, 0.0),
+        egui::Align2::CENTER_CENTER,
+        "\u{f002}",
+        egui::FontId::proportional(11.0),
+        v(dark, "text-muted"),
+    );
+    resp
+}
+
 pub fn filter_bar(ui: &mut egui::Ui, view: &mut RepoView) {
     let mut apply = false;
     let mut load_more = false;
     let enter = |ui: &egui::Ui, r: &egui::Response| {
         r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))
     };
-    ui.spacing_mut().item_spacing = Vec2::new(8.0, 6.0);
-
+    let dark = ui.visuals().dark_mode;
     let log = &mut view.log;
     let inputs = &mut log.inputs;
     let data = &log.data;
     let loading = log.loading;
+    let bar = egui::Frame::new().fill(v(dark, "filterbar-bg")).inner_margin(egui::Margin::symmetric(14, 8));
+    let out = bar.show(ui, |ui| {
+    ui.set_width(ui.available_width());
+    ui.spacing_mut().item_spacing = Vec2::new(8.0, 6.0);
     ui.horizontal_wrapped(|ui| {
+        let (muted, secondary) = (v(dark, "text-muted"), v(dark, "text-secondary"));
+        let text_c = v(dark, "ctrl-text");
+        let f12 = egui::FontId::proportional(12.0);
         // Search box with its modifiers tucked right next to it.
-        let r = ui.add(
-            egui::TextEdit::singleline(&mut inputs.text)
-                .hint_text("\u{f002} Text or hash")
-                .desired_width(220.0),
-        );
+        let r = search_box(ui, &mut inputs.text);
         apply |= enter(ui, &r);
         ui.spacing_mut().item_spacing.x = 2.0;
-        apply |= ui.toggle_value(&mut inputs.regex, ".*").on_hover_text("Regex").changed();
-        apply |= ui.toggle_value(&mut inputs.match_case, "Cc").on_hover_text("Match case").changed();
+        apply |= text_toggle(ui, &mut inputs.regex, ".*", "Regex");
+        apply |= text_toggle(ui, &mut inputs.match_case, "Cc", "Match case");
         ui.spacing_mut().item_spacing.x = 8.0;
 
-        // Branch picker.
+        // Branch scope picker.
         let branch_text = inputs.branch.clone().unwrap_or_else(|| "All".into());
+        let shown: String = if branch_text.chars().count() > 24 { format!("{}…", branch_text.chars().take(23).collect::<String>()) } else { branch_text };
         let mut choice: Option<Option<String>> = None;
-        egui::ComboBox::from_id_salt("branch_filter")
-            .selected_text(format!("\u{f126} {branch_text}"))
-            .width(170.0)
-            .height(400.0)
-            .show_ui(ui, |ui| {
+        let scope = ctrl_button(
+            ui,
+            job(&[
+                ("\u{f126}", egui::FontId::proportional(11.0), muted),
+                (&format!("  {shown}  "), f12.clone(), text_c),
+                ("\u{f078}", egui::FontId::proportional(8.0), muted),
+            ]),
+            false,
+        )
+        .on_hover_text("Branch scope");
+        egui::Popup::menu(&scope).show(|ui| {
+            ui.set_min_width(220.0);
+            egui::ScrollArea::vertical().max_height(400.0).show(ui, |ui| {
                 if ui.selectable_label(inputs.branch.is_none(), "All branches").clicked() {
                     choice = Some(None);
                 }
@@ -77,15 +175,13 @@ pub fn filter_bar(ui: &mut egui::Ui, view: &mut RepoView) {
                 }
                 if let Some(d) = data {
                     for b in d.refs.local.iter().chain(d.refs.remote.iter()) {
-                        if ui
-                            .selectable_label(inputs.branch.as_deref() == Some(b.name.as_str()), &b.name)
-                            .clicked()
-                        {
+                        if ui.selectable_label(inputs.branch.as_deref() == Some(b.name.as_str()), &b.name).clicked() {
                             choice = Some(Some(b.name.clone()));
                         }
                     }
                 }
             });
+        });
         if let Some(c) = choice {
             inputs.branch = c;
             apply = true;
@@ -97,8 +193,9 @@ pub fn filter_bar(ui: &mut egui::Ui, view: &mut RepoView) {
             .filter(|v| !v.trim().is_empty())
             .count()
             + inputs.no_merges as usize;
-        let label = if active > 0 { format!("\u{f0b0} Filters \u{b7} {active}") } else { "\u{f0b0} Filters".to_string() };
-        let btn = ui.add(egui::Button::new(label).selected(active > 0));
+        let label = if active > 0 { format!("  Filters \u{b7} {active}") } else { "  Filters".to_string() };
+        let (icon_c, label_c) = if active > 0 { (v(dark, "filter-pill-text"), v(dark, "filter-pill-text")) } else { (muted, text_c) };
+        let btn = ctrl_button(ui, job(&[("\u{f0b0}", egui::FontId::proportional(10.5), icon_c), (&label, f12.clone(), label_c)]), active > 0);
         egui::Popup::menu(&btn)
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .show(|ui| {
@@ -154,7 +251,7 @@ pub fn filter_bar(ui: &mut egui::Ui, view: &mut RepoView) {
             });
 
         // Column visibility.
-        let cols_btn = ui.button("\u{f0db} Columns");
+        let cols_btn = ctrl_button(ui, job(&[("\u{f0db}", egui::FontId::proportional(11.0), muted), ("  Columns", f12.clone(), text_c)]), false);
         egui::Popup::menu(&cols_btn)
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .show(|ui| {
@@ -168,7 +265,8 @@ pub fn filter_bar(ui: &mut egui::Ui, view: &mut RepoView) {
                 super::columns::set_log_columns(ui.ctx(), c);
             });
 
-        if !inputs.is_empty() && ui.button("\u{f00d} Clear").clicked() {
+        let clear = job(&[("\u{f00d}", egui::FontId::proportional(10.0), secondary), ("  Clear", f12.clone(), secondary)]);
+        if !inputs.is_empty() && ui.add(egui::Button::new(clear).frame(false).min_size(egui::vec2(0.0, 26.0))).clicked() {
             *inputs = Default::default();
             apply = true;
         }
@@ -176,12 +274,15 @@ pub fn filter_bar(ui: &mut egui::Ui, view: &mut RepoView) {
             ui.spinner();
         }
         if let Some(d) = data {
-            ui.weak(format!("{} commits", d.commits.len()));
+            ui.label(egui::RichText::new(format!("{} commits", d.commits.len())).size(12.0).color(muted));
             if d.truncated && ui.small_button("Load more").clicked() {
                 load_more = true;
             }
         }
     });
+    });
+    let r = out.response.rect;
+    ui.painter().hline(r.x_range(), r.bottom() - 0.5, egui::Stroke::new(1.0, v(dark, "filterbar-border")));
     if load_more {
         view.load_more();
     }

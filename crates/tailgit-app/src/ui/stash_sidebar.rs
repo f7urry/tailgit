@@ -24,9 +24,9 @@ pub fn show(ui: &mut egui::Ui, view: &mut RepoView, settings: &mut Settings) {
     let mut dialog: Option<Dialog> = None;
     let mut select: Option<String> = None;
 
-    ui.add_space(4.0);
+    ui.add_space(2.0);
     ui.horizontal(|ui| {
-        let chevron = if settings.stashes_collapsed { "\u{f054}" } else { "\u{f078}" };
+        let chevron = if settings.stashes_collapsed { "\u{25b6}" } else { "\u{25bc}" };
         let title = crate::ui::branch_tree::section_title(ui, "Stashes", view.stashes.len());
         let mut job = egui::text::LayoutJob::default();
         job.append(
@@ -44,8 +44,9 @@ pub fn show(ui: &mut egui::Ui, view: &mut RepoView, settings: &mut Settings) {
             settings.save();
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let plus = RichText::new("+").size(15.0).color(crate::theme::var(dark, "text-secondary"));
             if ui
-                .add_enabled(!busy, egui::Button::new(RichText::new("\u{f067}").size(11.0)).frame(false))
+                .add_enabled(!busy, egui::Button::new(plus).frame_when_inactive(false).corner_radius(4.0).min_size(egui::vec2(20.0, 20.0)))
                 .on_hover_text("Stash changes… (\u{2318}\u{21e7}S)")
                 .clicked()
             {
@@ -58,7 +59,10 @@ pub fn show(ui: &mut egui::Ui, view: &mut RepoView, settings: &mut Settings) {
         return;
     }
     if view.stashes.is_empty() {
-        ui.label(RichText::new("No stashes").weak().size(11.5));
+        ui.horizontal(|ui| {
+            ui.add_space(12.0);
+            ui.label(RichText::new("No stashes").size(11.0).color(crate::theme::var(dark, "text-muted")));
+        });
     }
     egui::ScrollArea::vertical()
         .id_salt("stash_sidebar")

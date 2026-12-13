@@ -6,7 +6,7 @@ use super::columns::{col_layout, col_order, log_columns, set_log_columns, col_vi
 use super::{MIN_COL_W, MIN_SUBJECT_W};
 use crate::settings::LabelPosition;
 
-const HEADER_H: f32 = 20.0;
+const HEADER_H: f32 = 28.0;
 
 /// Final column layout for the rows, after any reorder / resize this frame.
 pub(super) struct Columns {
@@ -36,7 +36,7 @@ pub(super) fn header(ui: &mut egui::Ui) -> Columns {
     set_log_columns(ui.ctx(), state);
     ui.painter_at(hrect).line_segment(
         [hrect.left_bottom(), hrect.right_bottom()],
-        Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color),
+        Stroke::new(1.0, crate::theme::var(ui.visuals().dark_mode, "ctrl-divider")),
     );
 
     let new_cols = resize_handles(ui, hrect, order, fixed_of(&cols), visible, cols);
@@ -73,8 +73,8 @@ fn shrink_to_fit(cols: &mut ColWidths, max_meta: f32) {
 fn reorder_cells(ui: &egui::Ui, hrect: Rect, mut order: [usize; 5], fixed: [f32; 5], visible: [bool; 5]) -> [usize; 5] {
     let (left, w) = col_layout(order, fixed, hrect.width());
     let hp = ui.painter_at(hrect);
-    let weak = ui.visuals().weak_text_color();
-    let font = FontId::proportional(13.0);
+    let weak = crate::theme::var(ui.visuals().dark_mode, "text-muted");
+    let font = FontId::proportional(11.5);
     for k in (0..5).filter(|&k| visible[k]) {
         let x = hrect.left() + left[k];
         let cell = Rect::from_min_max(Pos2::new(x, hrect.top()), Pos2::new(x + w[k], hrect.bottom()));

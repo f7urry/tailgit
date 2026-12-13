@@ -247,14 +247,14 @@ fn search_field(ui: &mut egui::Ui, text: &mut String) {
             for w in [&mut v.inactive, &mut v.hovered, &mut v.active] {
                 w.corner_radius = egui::CornerRadius::same(8);
             }
-            v.inactive.bg_stroke = egui::Stroke::new(1.0, crate::theme::var(dark, "ctrl-border"));
-            v.hovered.bg_stroke = egui::Stroke::new(1.0, crate::theme::var(dark, "ctrl-border"));
+            v.inactive.bg_stroke = egui::Stroke::new(1.0, crate::theme::var(dark, "input-border"));
+            v.hovered.bg_stroke = egui::Stroke::new(1.0, crate::theme::var(dark, "input-border"));
             ui.visuals_mut().extreme_bg_color = crate::theme::var(dark, "input-bg");
             ui.add(
                 egui::TextEdit::singleline(text)
                     .hint_text("Branch or tag")
-                    .font(egui::FontId::proportional(12.5))
-                    .margin(egui::Margin { left: 30, right: 10, top: 6, bottom: 6 })
+                    .font(egui::FontId::proportional(12.0))
+                    .margin(egui::Margin { left: 30, right: 10, top: 4, bottom: 4 })
                     .desired_width(f32::INFINITY),
             )
         })

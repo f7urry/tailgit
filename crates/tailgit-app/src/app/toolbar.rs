@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use eframe::egui::{self, RichText};
 
-use super::widgets::{pill_frame, round_button, segmented, sync_button};
+use super::widgets::{ctrl_group, group_button, group_divider, segmented, square_button};
 use crate::ops::Op;
 use crate::repo::{RepoView, Tab};
 use crate::settings::Settings;
@@ -28,7 +28,7 @@ pub(super) fn show(
     let dark = ui.visuals().dark_mode;
     shortcuts(ui, view);
     let sidebar_visible = show_sidebar && view_has_sidebar(ui);
-    let frame = egui::Frame::new().fill(crate::theme::island_color(dark)).inner_margin(egui::Margin::symmetric(16, 0));
+    let frame = egui::Frame::new().fill(crate::theme::var(dark, "toolbar-bg")).inner_margin(egui::Margin::symmetric(16, 0));
     egui::Panel::top("toolbar").frame(frame).exact_size(48.0).show_separator_line(false).show(ui, |ui| {
         let bar = ui.max_rect();
         let drag = ui.interact(bar, egui::Id::unique("titlebar_drag"), egui::Sense::click_and_drag());
@@ -40,7 +40,7 @@ pub(super) fn show(
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Maximized(!max));
         }
         // Bottom hairline separating the toolbar from the content.
-        ui.painter().hline(bar.x_range().expand(16.0), bar.bottom() - 0.5, egui::Stroke::new(1.0, crate::theme::var(dark, "popover-border")));
+        ui.painter().hline(bar.x_range().expand(16.0), bar.bottom() - 0.5, egui::Stroke::new(1.0, crate::theme::var(dark, "toolbar-border")));
         let compact = ui.ctx().content_rect().width() < COMPACT_WIDTH;
         ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), 48.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
             let row = ui.max_rect();
@@ -59,9 +59,8 @@ pub(super) fn show(
 
             // Zone 3: sync, create, settings.
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.add_space(6.0);
                 ui.spacing_mut().item_spacing.x = 8.0;
-                if round_button(ui, "\u{f013}", false).on_hover_text("Settings (\u{2318},)").clicked() {
+                if square_button(ui, "\u{f013}", 14.0, false).on_hover_text("Settings (\u{2318},)").clicked() {
                     *show_settings = true;
                 }
                 quick_create(ui, view);
@@ -117,7 +116,7 @@ pub(super) fn repo_switcher(ui: &mut egui::Ui, view: &mut RepoView, settings: &m
     let mut job = egui::text::LayoutJob::default();
     job.append("\u{f07b}  ", 0.0, egui::TextFormat::simple(egui::FontId::proportional(11.5), weak));
     let name: String = if view.name.chars().count() > 28 { format!("{}…", view.name.chars().take(27).collect::<String>()) } else { view.name.clone() };
-    job.append(&name, 0.0, egui::TextFormat::simple(egui::FontId::proportional(13.0), ui.visuals().strong_text_color()));
+    job.append(&name, 0.0, egui::TextFormat::simple(egui::FontId::proportional(12.5), crate::theme::var(ui.visuals().dark_mode, "text-primary")));
     job.append("  \u{f078}", 0.0, egui::TextFormat::simple(egui::FontId::proportional(8.5), weak));
     let resp = ui
         .add(egui::Button::new(job).frame_when_inactive(false).corner_radius(6.0).min_size(egui::vec2(0.0, 26.0)))
@@ -208,7 +207,7 @@ fn branch_pill(ui: &mut egui::Ui, view: &mut RepoView) {
                     .fill(ctrl("ctrl-bg"))
                     .stroke(egui::Stroke::new(1.0, ctrl("ctrl-border")))
                     .corner_radius(6.0)
-                    .min_size(egui::vec2(0.0, 28.0)),
+                    .min_size(egui::vec2(0.0, 26.0)),
             )
         })
         .inner
@@ -297,20 +296,21 @@ fn sync_cluster(ui: &mut egui::Ui, view: &mut RepoView, compact: bool) {
         .map(|b| (b.ahead, b.behind, b.upstream.clone()))
         .unwrap_or((0, 0, None));
     let up = upstream.unwrap_or_else(|| "upstream".into());
-    // Right-to-left layout: the pill's buttons are added last to first.
-    pill_frame(ui, |ui| {
+    // Right-to-left layout: the group's buttons are added last to first.
+    ctrl_group(ui, |ui| {
         let fetch = if busy {
-            let r = ui.add(egui::Spinner::new().size(14.0));
-            ui.add_space(4.0);
-            r.on_hover_text(format!("{}\n{}", view.busy.clone().unwrap_or_default(), view.progress))
+            let (r, resp) = ui.allocate_exact_size(egui::vec2(if compact { 34.0 } else { 64.0 }, 24.0), egui::Sense::hover());
+            egui::Spinner::new().size(13.0).paint_at(ui, egui::Rect::from_center_size(r.center(), egui::vec2(13.0, 13.0)));
+            resp.on_hover_text(format!("{}\n{}", view.busy.clone().unwrap_or_default(), view.progress))
         } else {
-            sync_button(ui, "\u{f021}", if compact { "" } else { "Fetch" }, 0, sys::gray(dark), true).on_hover_text("Fetch remote refs")
+            let secondary = crate::theme::var(dark, "text-secondary");
+            group_button(ui, "\u{f021}", if compact { "" } else { "Fetch" }, 0, secondary, true).on_hover_text("Fetch remote refs")
         };
-        separator(ui);
-        let push = sync_button(ui, "\u{2191}", if compact { "" } else { "Push" }, ahead as usize, sys::green(dark), !busy)
+        group_divider(ui);
+        let push = group_button(ui, "\u{2191}", if compact { "" } else { "Push" }, ahead as usize, crate::theme::var(dark, "emerald"), !busy)
             .on_hover_text(format!("Push {ahead} outgoing commit{} to {up}", if ahead == 1 { "" } else { "s" }));
-        separator(ui);
-        let pull = sync_button(ui, "\u{2193}", if compact { "" } else { "Pull" }, behind as usize, sys::teal(dark), !busy)
+        group_divider(ui);
+        let pull = group_button(ui, "\u{2193}", if compact { "" } else { "Pull" }, behind as usize, crate::theme::var(dark, "sky"), !busy)
             .on_hover_text(format!("Pull {behind} incoming commit{} from {up}", if behind == 1 { "" } else { "s" }));
         if fetch.clicked() && !busy {
             view.run(Op::Fetch);
@@ -333,15 +333,10 @@ fn sync_cluster(ui: &mut egui::Ui, view: &mut RepoView, compact: bool) {
     });
 }
 
-fn separator(ui: &mut egui::Ui) {
-    let (r, _) = ui.allocate_exact_size(egui::vec2(1.0, 14.0), egui::Sense::hover());
-    ui.painter().rect_filled(r, 0.0, crate::theme::border(ui.visuals().dark_mode));
-}
-
-/// Round "+" button: New Branch / Stash Changes.
+/// "+" button: New Branch / Stash Changes.
 fn quick_create(ui: &mut egui::Ui, view: &mut RepoView) {
     let busy = view.busy.is_some();
-    let r = round_button(ui, "\u{f067}", true).on_hover_text("Create branch or stash changes");
+    let r = square_button(ui, "+", 16.0, true).on_hover_text("Create branch or stash changes");
     egui::Popup::menu(&r).show(|ui| {
         ui.set_min_width(200.0);
         let dark = ui.visuals().dark_mode;
