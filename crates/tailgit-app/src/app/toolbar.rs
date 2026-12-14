@@ -1,6 +1,6 @@
 //! Unified title bar in three zones:
-//! Context (repository switcher + branch pill) / View (Workspace · Commits · Changes) /
-//! Sync (pull · push · fetch, quick-create "+", settings).
+//! Context (repository switcher + pull · push · fetch) / View (Workspace · Commits · Changes) /
+//! Branch (branch pill, quick-create "+", settings).
 
 use std::path::PathBuf;
 
@@ -51,19 +51,19 @@ pub(super) fn show(
                 repo_switcher(ui, view, settings, open_request);
                 ui.label(RichText::new("/").weak());
             }
-            branch_pill(ui, view);
+            sync_cluster(ui, view, settings, compact);
 
             // Zone 2: view switcher, centered on the bar.
             view_switcher(ui, view, row);
 
-            // Zone 3: sync, create, settings.
+            // Zone 3: branch, create, settings.
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
                 if square_button(ui, "\u{f013}", 14.0, false).on_hover_text("Settings (\u{2318},)").clicked() {
                     *show_settings = true;
                 }
                 quick_create(ui, view);
-                sync_cluster(ui, view, settings, compact);
+                branch_pill(ui, view);
             });
         });
         ui.add_space(7.0);
@@ -295,8 +295,14 @@ fn sync_cluster(ui: &mut egui::Ui, view: &mut RepoView, settings: &Settings, com
         .map(|b| (b.ahead, b.behind, b.upstream.clone()))
         .unwrap_or((0, 0, None));
     let up = upstream.unwrap_or_else(|| "upstream".into());
-    // Right-to-left layout: the group's buttons are added last to first.
+    // Left-to-right layout: Pull, Push, Fetch.
     ctrl_group(ui, |ui| {
+        let pull = group_button(ui, "\u{2193}", if compact { "" } else { "Pull" }, behind as usize, crate::theme::var(dark, "sky"), !busy)
+            .on_hover_text(format!("Pull {behind} incoming commit{} from {up}", if behind == 1 { "" } else { "s" }));
+        group_divider(ui);
+        let push = group_button(ui, "\u{2191}", if compact { "" } else { "Push" }, ahead as usize, crate::theme::var(dark, "emerald"), !busy)
+            .on_hover_text(format!("Push {ahead} outgoing commit{} to {up}", if ahead == 1 { "" } else { "s" }));
+        group_divider(ui);
         let fetch = if busy {
             let (r, resp) = ui.allocate_exact_size(egui::vec2(if compact { 34.0 } else { 64.0 }, 24.0), egui::Sense::hover());
             egui::Spinner::new().size(13.0).paint_at(ui, egui::Rect::from_center_size(r.center(), egui::vec2(13.0, 13.0)));
@@ -305,12 +311,6 @@ fn sync_cluster(ui: &mut egui::Ui, view: &mut RepoView, settings: &Settings, com
             let secondary = crate::theme::var(dark, "text-secondary");
             group_button(ui, "\u{f021}", if compact { "" } else { "Fetch" }, 0, secondary, true).on_hover_text("Fetch remote refs")
         };
-        group_divider(ui);
-        let push = group_button(ui, "\u{2191}", if compact { "" } else { "Push" }, ahead as usize, crate::theme::var(dark, "emerald"), !busy)
-            .on_hover_text(format!("Push {ahead} outgoing commit{} to {up}", if ahead == 1 { "" } else { "s" }));
-        group_divider(ui);
-        let pull = group_button(ui, "\u{2193}", if compact { "" } else { "Pull" }, behind as usize, crate::theme::var(dark, "sky"), !busy)
-            .on_hover_text(format!("Pull {behind} incoming commit{} from {up}", if behind == 1 { "" } else { "s" }));
         if fetch.clicked() && !busy {
             view.run(Op::Fetch);
         }

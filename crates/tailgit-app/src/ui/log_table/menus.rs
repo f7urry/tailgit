@@ -63,7 +63,8 @@ pub(super) fn row_menu(
         }),
     );
     ui.separator();
-    act(ui, "Cherry-Pick", on_branch(RowAction::Op(Op::CherryPick(vec![c.hash.clone()]))));
+    // Cherry-pick always applies to the checked-out branch, never the browsed one.
+    act(ui, "Cherry-Pick", RowAction::Op(Op::CherryPick(vec![c.hash.clone()])));
     act(
         ui,
         "Revert Commit",
@@ -278,15 +279,15 @@ pub(super) fn multi_menu(
         ui,
         &format!("Cherry-Pick {n} Commits"),
         busy.clone(),
-        bind(checkout_first, RowAction::Dialog(
+        RowAction::Dialog(
             dialogs::confirm(
                 "Cherry-Pick",
-                format!("Cherry-pick {n} commits onto the target branch (oldest first)?\n\n{}", list(10)),
+                format!("Cherry-pick {n} commits onto the current HEAD (oldest first)?\n\n{}", list(10)),
                 Op::CherryPick(oldest_first),
                 false,
             )
             .expect("dialog"),
-        )),
+        ),
     );
     act(
         ui,
