@@ -599,10 +599,10 @@ fn menu(ui: &mut egui::Ui, item: &Item, ctx: &Ctx, actions: &mut Vec<Action>) {
     // 4. Upstream tracking.
     if local {
         let candidates: Vec<String> = ctx.remote_names.to_vec();
-        if !candidates.is_empty() || item.upstream.is_some() {
+        {
             ui.separator();
         }
-        if !candidates.is_empty() {
+        {
             act(
                 ui,
                 "Set Upstream…".into(),

@@ -178,26 +178,22 @@ pub fn push_dialog_for(name: &str, upstream: Option<&str>, ahead: u32, remotes: 
     if remotes.is_empty() {
         return None;
     }
-    let (remote, remote_branch) = match upstream {
-        Some(up) => {
-            let r = remotes
-                .iter()
-                .filter(|r| up.starts_with(&format!("{r}/")))
-                .max_by_key(|r| r.len())
-                .cloned()
-                .unwrap_or_else(|| remotes[0].clone());
-            let b = up.get(r.len() + 1..).unwrap_or(name).to_string();
-            (r, b)
-        }
-        None => (
-            remotes
-                .iter()
-                .find(|r| *r == "origin")
-                .cloned()
-                .unwrap_or_else(|| remotes[0].clone()),
-            name.to_string(),
-        ),
+    // The remote follows the upstream when there is one; the remote branch
+    // always defaults to the local branch name.
+    let remote = match upstream {
+        Some(up) => remotes
+            .iter()
+            .filter(|r| up.starts_with(&format!("{r}/")))
+            .max_by_key(|r| r.len())
+            .cloned()
+            .unwrap_or_else(|| remotes[0].clone()),
+        None => remotes
+            .iter()
+            .find(|r| *r == "origin")
+            .cloned()
+            .unwrap_or_else(|| remotes[0].clone()),
     };
+    let remote_branch = name.to_string();
     Some(Dialog::Push {
         remote,
         remotes: remotes.to_vec(),
@@ -644,6 +640,14 @@ fn body(ui: &mut egui::Ui, dialog: &mut Dialog) -> Outcome {
                         ui.selectable_value(upstream, c.clone(), c);
                     }
                 });
+            ui.add_space(4.0);
+            ui.label("Or type an upstream (e.g. origin/main):");
+            ui.add(
+                egui::TextEdit::singleline(upstream)
+                    .hint_text("remote/branch")
+                    .desired_width(300.0),
+            );
+            *upstream = upstream.trim().to_string();
             let r = buttons(ui, "Set", !upstream.is_empty(), false);
             let (b, u) = (branch.clone(), upstream.clone());
             match r {
