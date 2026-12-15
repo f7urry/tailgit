@@ -1,9 +1,13 @@
 #!/usr/bin/env bash
 # Builds TailGIT.app with the app icon and installs it to ~/Applications
 # (overwriting any existing copy).
-# Usage: scripts/bundle-macos.sh   (then: open ~/Applications/TailGIT.app)
+# Usage: scripts/bundle-macos.sh        (then: open ~/Applications/TailGIT.app)
+#        scripts/bundle-macos.sh run    (build, install, then quit any running
+#                                        copy and relaunch it automatically)
 set -euo pipefail
 cd "$(dirname "$0")/.."
+RUN=false
+[ "${1:-}" = "run" ] && RUN=true
 
 VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 cargo build --release -p tailgit-app
@@ -61,3 +65,12 @@ rm -rf "$DEST"
 mv "$APP" "$DEST"
 touch "$DEST"
 echo "Installed $DEST"
+
+if $RUN; then
+  # Quit the running copy (if any), wait for it to exit, then relaunch.
+  if pgrep -x tailgit >/dev/null; then
+    pkill -x tailgit || true
+    for _ in $(seq 1 50); do pgrep -x tailgit >/dev/null || break; sleep 0.1; done
+  fi
+  open "$DEST"
+fi

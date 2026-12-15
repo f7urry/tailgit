@@ -256,7 +256,7 @@ fn search_field(ui: &mut egui::Ui, text: &mut String) {
                 egui::TextEdit::singleline(text)
                     .hint_text("Branch or tag")
                     .font(egui::FontId::proportional(12.0))
-                    .margin(egui::Margin { left: 30, right: 10, top: 4, bottom: 4 })
+                    .margin(egui::Margin { left: 30, right: 28, top: 4, bottom: 4 })
                     .desired_width(f32::INFINITY),
             )
         })
@@ -268,6 +268,25 @@ fn search_field(ui: &mut egui::Ui, text: &mut String) {
         egui::FontId::proportional(11.5),
         muted(ui),
     );
+    if !text.is_empty() {
+        let rect = egui::Rect::from_center_size(
+            resp.rect.right_center() - egui::vec2(14.0, 0.0),
+            egui::vec2(18.0, 18.0),
+        );
+        let btn = ui.interact(rect, resp.id.with("reset"), egui::Sense::click());
+        let color = if btn.hovered() { ui.visuals().strong_text_color() } else { muted(ui) };
+        ui.painter().text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            "\u{f00d}",
+            egui::FontId::proportional(11.5),
+            color,
+        );
+        if btn.on_hover_text("Reset filter").on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+            text.clear();
+            resp.request_focus();
+        }
+    }
 }
 
 fn muted(ui: &egui::Ui) -> egui::Color32 {
