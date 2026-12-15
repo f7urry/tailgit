@@ -613,7 +613,15 @@ fn menu(ui: &mut egui::Ui, item: &Item, ctx: &Ctx, actions: &mut Vec<Action>) {
                             .iter()
                             .find(|c| c.ends_with(&format!("/{name}")))
                             .cloned()
-                            .unwrap_or_default()
+                            .unwrap_or_else(|| {
+                                // Not pushed yet: default to <remote>/<same name>.
+                                let r = ctx
+                                    .remotes
+                                    .iter()
+                                    .find(|r| *r == "origin")
+                                    .or_else(|| ctx.remotes.first());
+                                r.map(|r| format!("{r}/{name}")).unwrap_or_default()
+                            })
                     }),
                     candidates,
                 }),
