@@ -29,71 +29,70 @@ pub fn show(ui: &mut egui::Ui, view: &mut RepoView) {
         ui.colored_label(crate::theme::sys::red(ui.visuals().dark_mode), e);
     }
 
-    egui::Panel::bottom("commit_message")
-        .frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(0, 6)))
-        .resizable(true)
-        .default_size(190.0)
-        .min_size(130.0)
-        .show(ui, |ui| {
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                let mut amend = view.amend;
-                if ui.checkbox(&mut amend, "Amend").changed() {
-                    actions.push(Action::Amend(amend));
-                }
-                ui.weak(format!("{} staged", staged.len()));
-            });
-            let h = (ui.available_height() - 36.0).max(40.0);
-            egui::ScrollArea::vertical().id_salt("msg_scroll").max_height(h).show(ui, |ui| {
-                ui.add_sized(
-                    [ui.available_width(), h],
-                    egui::TextEdit::multiline(&mut view.commit_message)
-                        .hint_text("Commit message")
-                        .font(egui::TextStyle::Monospace),
-                );
-            });
-            ui.horizontal(|ui| {
-                let can_commit = !busy
-                    && conflicts.is_empty()
-                    && !view.commit_message.trim().is_empty()
-                    && (!staged.is_empty() || view.amend);
-                let msg = view.commit_message.clone();
-                if ui
-                    .add_enabled(can_commit, egui::Button::new(if view.amend { "Amend Commit" } else { "Commit" }))
-                    .clicked()
-                {
-                    actions.push(Action::Op(Op::Commit {
-                        message: msg.clone(),
-                        amend: view.amend,
-                        push_after: false,
-                    }));
-                }
-                if ui
-                    .add_enabled(can_commit, egui::Button::new("Commit and Push…"))
-                    .clicked()
-                {
-                    actions.push(Action::Op(Op::Commit {
-                        message: msg,
-                        amend: view.amend,
-                        push_after: true,
-                    }));
-                }
-                if !conflicts.is_empty() {
-                    ui.colored_label(crate::theme::sys::orange(ui.visuals().dark_mode), "Resolve conflicts first");
-                }
-            });
-        });
+    let dark = ui.visuals().dark_mode;
+    let v = |k: &str| crate::theme::var(dark, k);
+    let (muted, secondary) = (v("text-muted"), v("text-secondary"));
+    let fid = ui.make_persistent_id("commit_file_filter");
+    let mut filter: String = ui.data_mut(|d| d.get_temp(fid)).unwrap_or_default();
 
-    egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
+    egui::CentralPanel::default().frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(10, 8))).show(ui, |ui| {
+        ui.spacing_mut().item_spacing = egui::vec2(8.0, 6.0);
+        // ---- amend + message + commit buttons
         ui.horizontal(|ui| {
-            if ui.add_enabled(!busy, egui::Button::new("Stage All")).clicked() {
+            let mut amend = view.amend;
+            if ui.checkbox(&mut amend, "Amend").changed() {
+                actions.push(Action::Amend(amend));
+            }
+            ui.label(RichText::new(format!("{} staged", staged.len())).size(12.0).color(secondary));
+        });
+        ui.add_space(2.0);
+        ui.label(RichText::new("Commit Message").size(12.5).color(v("text-primary")));
+        egui::Frame::new()
+            .fill(v("input-bg"))
+            .stroke(egui::Stroke::new(1.0, v("input-border")))
+            .corner_radius(6.0)
+            .inner_margin(egui::Margin::symmetric(10, 8))
+            .show(ui, |ui| {
+                egui::ScrollArea::vertical().id_salt("msg_scroll").max_height(110.0).show(ui, |ui| {
+                    ui.add(
+                        egui::TextEdit::multiline(&mut view.commit_message)
+                            .hint_text("Commit message")
+                            .font(egui::FontId::monospace(12.0))
+                            .frame(egui::Frame::NONE)
+                            .desired_rows(5)
+                            .desired_width(f32::INFINITY),
+                    );
+                });
+            });
+        ui.horizontal(|ui| {
+            let can_commit = !busy
+                && conflicts.is_empty()
+                && !view.commit_message.trim().is_empty()
+                && (!staged.is_empty() || view.amend);
+            let msg = view.commit_message.clone();
+            let label = if view.amend { "Amend Commit" } else { "Commit" };
+            if design_button(ui, "", label, BtnKind::Normal, can_commit).clicked() {
+                actions.push(Action::Op(Op::Commit { message: msg.clone(), amend: view.amend, push_after: false }));
+            }
+            if design_button(ui, "", "Commit and Push\u{2026}", BtnKind::Primary, can_commit).clicked() {
+                actions.push(Action::Op(Op::Commit { message: msg, amend: view.amend, push_after: true }));
+            }
+            if !conflicts.is_empty() {
+                ui.colored_label(crate::theme::sys::orange(dark), "Resolve conflicts first");
+            }
+        });
+        ui.add_space(4.0);
+        let r = ui.max_rect();
+        ui.painter().hline(r.x_range(), ui.cursor().top(), egui::Stroke::new(1.0, v("border")));
+        ui.add_space(6.0);
+
+        // ---- toolbar: Stage All / Unstage All / Rollback + file filter
+        ui.horizontal(|ui| {
+            if design_button(ui, "\u{f00c}", "Stage All", BtnKind::Normal, !busy).clicked() {
                 actions.push(Action::Op(Op::StageAll));
             }
             let staged_paths: Vec<String> = staged.iter().map(|e| e.path.clone()).collect();
-            if ui
-                .add_enabled(!busy && !staged_paths.is_empty(), egui::Button::new("Unstage All"))
-                .clicked()
-            {
+            if design_button(ui, "\u{f066}", "Unstage All", BtnKind::Normal, !busy && !staged_paths.is_empty()).clicked() {
                 actions.push(Action::Op(Op::Unstage(staged_paths)));
             }
             // Target: the clicked file if any, otherwise every checked (staged) file.
@@ -110,26 +109,59 @@ pub fn show(ui: &mut egui::Ui, view: &mut RepoView) {
                 [e] => format!("Discard all changes to '{}' and restore from HEAD", e.path),
                 many => format!("Discard all changes to {} checked files and restore from HEAD", many.len()),
             };
-            if ui
-                .add_enabled(!busy && !targets.is_empty(), egui::Button::new("Rollback"))
+            if design_button(ui, "\u{f0e2}", "Rollback", BtnKind::Normal, !busy && !targets.is_empty())
                 .on_hover_text(hover)
                 .clicked()
             {
                 actions.push(Action::Dialog(rollback_dialog(&targets)));
             }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let resp = ui
+                    .scope(|ui| {
+                        let w = &mut ui.visuals_mut().widgets;
+                        for st in [&mut w.inactive, &mut w.hovered] {
+                            st.corner_radius = egui::CornerRadius::same(6);
+                            st.bg_stroke = egui::Stroke::new(1.0, v("input-border"));
+                        }
+                        w.active.corner_radius = egui::CornerRadius::same(6);
+                        ui.visuals_mut().extreme_bg_color = v("input-bg");
+                        ui.add(
+                            egui::TextEdit::singleline(&mut filter)
+                                .hint_text("Filter files\u{2026}")
+                                .font(egui::FontId::proportional(12.0))
+                                .margin(egui::Margin { left: 30, right: 8, top: 6, bottom: 6 })
+                                .desired_width(ui.available_width().clamp(80.0, 200.0)),
+                        )
+                    })
+                    .inner;
+                ui.painter().text(
+                    resp.rect.left_center() + egui::vec2(15.0, 0.0),
+                    egui::Align2::CENTER_CENTER,
+                    "\u{f002}",
+                    egui::FontId::proportional(11.0),
+                    muted,
+                );
+            });
         });
+        ui.add_space(2.0);
+
+        // ---- file sections
+        let q = filter.trim().to_lowercase();
+        let keep = |list: &[StatusEntry]| -> Vec<StatusEntry> {
+            list.iter().filter(|e| q.is_empty() || e.path.to_lowercase().contains(&q)).cloned().collect()
+        };
         egui::ScrollArea::vertical()
             .id_salt("status_scroll")
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 if !conflicts.is_empty() {
                     egui::CollapsingHeader::new(
-                        RichText::new(format!("Merge Conflicts ({})", conflicts.len())).color(crate::theme::sys::orange(ui.visuals().dark_mode)),
+                        RichText::new(format!("Merge Conflicts ({})", conflicts.len())).color(crate::theme::sys::orange(dark)),
                     )
                     .id_salt("st_conflicts")
                     .default_open(true)
                     .show(ui, |ui| {
-                        if ui.button("Resolve…").clicked() {
+                        if ui.button("Resolve\u{2026}").clicked() {
                             actions.push(Action::Resolve);
                         }
                         for e in &conflicts {
@@ -143,14 +175,15 @@ pub fn show(ui: &mut egui::Ui, view: &mut RepoView) {
                         }
                     });
                 }
-                section(ui, "Staged", "st_staged", &staged, true, &selection, &mut actions);
-                section(ui, "Changes", "st_unstaged", &unstaged, false, &selection, &mut actions);
-                section(ui, "Unversioned Files", "st_untracked", &untracked, false, &selection, &mut actions);
+                section(ui, "Staged Changes", "st_staged", &keep(&staged), true, &selection, &mut actions);
+                section(ui, "Changes", "st_unstaged", &keep(&unstaged), false, &selection, &mut actions);
+                section(ui, "Unversioned Files", "st_untracked", &keep(&untracked), false, &selection, &mut actions);
                 if view.status.is_empty() {
                     ui.weak("Nothing to commit, working tree clean");
                 }
             });
     });
+    ui.data_mut(|d| d.insert_temp(fid, filter));
 
     for a in actions {
         match a {
@@ -180,32 +213,85 @@ fn section(
     if entries.is_empty() {
         return;
     }
-    egui::CollapsingHeader::new(format!("{title} ({})", entries.len()))
-        .id_salt(id)
-        .default_open(true)
-        .show(ui, |ui| {
+    let dark = ui.visuals().dark_mode;
+    let state = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), ui.make_persistent_id(id), true);
+    state
+        .show_header(ui, |ui| {
+            ui.label(RichText::new(title).size(13.0).color(crate::theme::var(dark, "text-primary")));
+            egui::Frame::new()
+                .fill(crate::theme::var(dark, "ctrl-bg"))
+                .corner_radius(9.0)
+                .inner_margin(egui::Margin::symmetric(7, 1))
+                .show(ui, |ui| {
+                    ui.label(RichText::new(entries.len().to_string()).size(11.0).color(crate::theme::var(dark, "text-secondary")));
+                });
+        })
+        .body(|ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
             for e in entries {
                 let code = if staged { e.index } else { e.worktree };
                 let sel = selection.as_ref() == Some(&(staged, e.path.clone()));
-                ui.horizontal(|ui| {
-                    let mut checked = staged;
-                    let hover = if staged { "Unstage" } else { "Stage" };
-                    if ui.checkbox(&mut checked, "").on_hover_text(hover).changed() {
-                        let paths = vec![e.path.clone()];
-                        actions.push(Action::Op(if staged { Op::Unstage(paths) } else { Op::Stage(paths) }));
-                    }
-                    let r = file_label(ui, status_kind(code), &e.path, sel);
-                    let r = match &e.orig_path {
-                        Some(o) => r.on_hover_text(format!("{o} → {}", e.path)),
-                        None => r,
-                    };
-                    if r.clicked() {
-                        actions.push(Action::Diff(e.clone(), staged));
-                    }
-                    r.context_menu(|ui| entry_menu(ui, e, staged, actions));
+                let row = egui::Frame::new().inner_margin(egui::Margin::symmetric(8, 6)).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        let mut checked = staged;
+                        let hover = if staged { "Unstage" } else { "Stage" };
+                        if ui.checkbox(&mut checked, "").on_hover_text(hover).changed() {
+                            let paths = vec![e.path.clone()];
+                            actions.push(Action::Op(if staged { Op::Unstage(paths) } else { Op::Stage(paths) }));
+                        }
+                        let r = file_label(ui, status_kind(code), &e.path, sel);
+                        let r = match &e.orig_path {
+                            Some(o) => r.on_hover_text(format!("{o} \u{2192} {}", e.path)),
+                            None => r,
+                        };
+                        if r.clicked() {
+                            actions.push(Action::Diff(e.clone(), staged));
+                        }
+                        r.context_menu(|ui| entry_menu(ui, e, staged, actions));
+                    });
                 });
+                let rr = row.response.rect;
+                ui.painter().hline(rr.x_range(), rr.bottom(), egui::Stroke::new(1.0, crate::theme::var(dark, "border")));
             }
         });
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum BtnKind {
+    Normal,
+    Primary,
+    Danger,
+}
+
+/// Rounded dialog-style button: optional leading icon glyph, normal / teal primary / red danger.
+pub fn design_button(ui: &mut egui::Ui, icon: &str, label: &str, kind: BtnKind, enabled: bool) -> egui::Response {
+    let dark = ui.visuals().dark_mode;
+    let v = |k: &str| crate::theme::var(dark, k);
+    let (fill, stroke, text) = match kind {
+        BtnKind::Normal => (v("ctrl-bg"), v("ctrl-border"), v("ctrl-text")),
+        BtnKind::Primary => (crate::theme::sys::teal(dark), crate::theme::sys::teal(dark), v("content-bg")),
+        BtnKind::Danger => (crate::theme::sys::red(dark).gamma_multiply(0.12), crate::theme::sys::red(dark).gamma_multiply(0.7), crate::theme::sys::red(dark)),
+    };
+    let mut job = egui::text::LayoutJob::default();
+    let fmt = |size: f32| {
+        let mut f = egui::TextFormat::simple(egui::FontId::proportional(size), text);
+        f.valign = egui::Align::Center;
+        f
+    };
+    if !icon.is_empty() {
+        job.append(icon, 0.0, fmt(11.0));
+        job.append("  ", 0.0, fmt(12.0));
+    }
+    job.append(label, 0.0, fmt(12.5));
+    ui.scope(|ui| {
+        ui.spacing_mut().button_padding = egui::vec2(10.0, 4.0);
+        ui.add_enabled(
+            enabled,
+            egui::Button::new(job).fill(fill).stroke(egui::Stroke::new(1.0, stroke)).corner_radius(6.0).min_size(egui::vec2(0.0, 28.0)),
+        )
+    })
+    .inner
 }
 
 fn entry_menu(ui: &mut egui::Ui, e: &StatusEntry, staged: bool, actions: &mut Vec<Action>) {

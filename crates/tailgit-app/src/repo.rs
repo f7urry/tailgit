@@ -97,6 +97,10 @@ pub struct LogState {
     pub visible: std::ops::Range<usize>,
     /// Whether arrow keys drive this log (false for the unfocused split pane).
     pub keyboard: bool,
+    /// One-shot: scroll the selected commit into view once the next reload lands.
+    pub reveal_selection: bool,
+    /// Row to pin to the top of the viewport on the next paint.
+    pub scroll_top: Option<(usize, u8)>,
 }
 
 impl LogState {
@@ -115,6 +119,8 @@ impl LogState {
             scroll_to: None,
             visible: 0..0,
             keyboard: true,
+            reveal_selection: false,
+            scroll_top: None,
         }
     }
 
@@ -305,12 +311,14 @@ impl RepoView {
     pub fn apply_filter(&mut self) {
         self.filters_applied = true;
         self.log.max_count = PAGE;
+        self.log.reveal_selection = true;
         // The split pane follows the main filters, keeping its own branch.
         if let Some(s) = &mut self.split {
             let branch = s.inputs.branch.take();
             s.inputs = self.log.inputs.clone();
             s.inputs.branch = branch;
             s.max_count = PAGE;
+            s.reveal_selection = true;
         }
         self.reload_log();
     }
@@ -648,6 +656,9 @@ impl RepoView {
                     Ok(data) => {
                         s.error = None;
                         s.selected = s.selected_hash.as_ref().and_then(|h| data.index.get(h).copied());
+                        if std::mem::take(&mut s.reveal_selection) {
+                            s.scroll_top = s.selected.map(|r| (r, 0));
+                        }
                         s.multi.retain(|h| data.index.contains_key(h));
                         if s.selected.is_none() && s.selected_hash.take().is_some() {
                             s.multi.clear();
@@ -672,6 +683,9 @@ impl RepoView {
                             .as_ref()
                             .and_then(|h| data.index.get(h).copied());
                         self.log.selected = selected;
+                        if std::mem::take(&mut self.log.reveal_selection) {
+                            self.log.scroll_top = selected.map(|r| (r, 0));
+                        }
                         self.log.multi.retain(|h| data.index.contains_key(h));
                         let split_focused = self.split_has_selection();
                         if selected.is_none() {

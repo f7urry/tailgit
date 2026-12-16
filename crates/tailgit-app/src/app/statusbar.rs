@@ -12,7 +12,9 @@ pub(super) fn state_banner(ui: &mut egui::Ui, view: &mut RepoView, dark: bool) {
     let isl = |o| crate::theme::island(dark, o);
     let conflicts = view.conflict_count();
     if view.state != RepoState::Normal || conflicts > 0 {
-        egui::Panel::top("state_banner").frame(isl((6, 6, 0, 6))).show_separator_line(false).show(ui, |ui| {
+        let tint = crate::theme::sys::orange(dark);
+        let banner = isl((6, 6, 0, 6)).fill(tint.gamma_multiply(0.14)).stroke(egui::Stroke::new(1.0, tint.gamma_multiply(0.35)));
+        egui::Panel::top("state_banner").frame(banner).show_separator_line(false).show(ui, |ui| {
             ui.horizontal(|ui| {
                 let text = if conflicts > 0 {
                     format!("\u{f071} {} — {conflicts} conflicted file(s)", view.state.label())

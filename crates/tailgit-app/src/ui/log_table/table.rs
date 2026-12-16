@@ -55,7 +55,12 @@ pub fn table(ui: &mut egui::Ui, view: &mut RepoView) {
     let total_h = offsets[n];
 
     let mut scroll = egui::ScrollArea::vertical().id_salt("log_scroll").auto_shrink([false, false]);
-    if let Some(t) = view.log.scroll_to.take() {
+    // Pin the row to the top, retrying for a few frames until it really is first visible.
+    let pin = view.log.scroll_top.map(|(t, tries)| (t.min(n - 1), tries));
+    if let Some((t, _)) = pin {
+        view.log.scroll_to = None;
+        scroll = scroll.vertical_scroll_offset(offsets[t]);
+    } else if let Some(t) = view.log.scroll_to.take() {
         let vis = &view.log.visible;
         if !(vis.start < t && t + 1 < vis.end) {
             let top = t.saturating_sub(vis.len().max(1) / 2);
@@ -97,6 +102,10 @@ pub fn table(ui: &mut egui::Ui, view: &mut RepoView) {
             let first = offsets.partition_point(|&o| o <= viewport.min.y).saturating_sub(1).min(n - 1);
             let last = offsets.partition_point(|&o| o < viewport.max.y).min(n);
             visible = first..last;
+            if let Some((t, _)) = pin {
+                let r = Rect::from_min_size(area.min + Vec2::new(0.0, offsets[t]), Vec2::new(width, offsets[t + 1] - offsets[t]));
+                ui.scroll_to_rect(r, Some(egui::Align::Min));
+            }
             for i in first..last {
                 let c = &data.commits[i];
                 let rect = Rect::from_min_size(
@@ -110,6 +119,12 @@ pub fn table(ui: &mut egui::Ui, view: &mut RepoView) {
             }
         });
     });
+    if let Some((t, tries)) = pin {
+        // `visible.start` is the row at the viewport top (a partly hidden one counts).
+        let done = visible.start == t || tries >= 6;
+        view.log.scroll_top = if done { None } else { Some((t, tries + 1)) };
+        ui.ctx().request_repaint();
+    }
     view.log.visible = visible;
 
     for a in actions {

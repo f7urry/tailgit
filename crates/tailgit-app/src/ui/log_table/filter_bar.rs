@@ -93,7 +93,7 @@ fn text_toggle(ui: &mut egui::Ui, on: &mut bool, label: &str, tip: &str) -> bool
 }
 
 /// "Text or hash" search: white input, 6px corners, leading magnifier.
-fn search_box(ui: &mut egui::Ui, text: &mut String) -> egui::Response {
+fn search_box(ui: &mut egui::Ui, text: &mut String) -> (egui::Response, bool) {
     let dark = ui.visuals().dark_mode;
     let resp = ui
         .scope(|ui| {
@@ -108,7 +108,7 @@ fn search_box(ui: &mut egui::Ui, text: &mut String) -> egui::Response {
                 egui::TextEdit::singleline(text)
                     .hint_text("Text or hash")
                     .font(egui::FontId::proportional(12.0))
-                    .margin(egui::Margin { left: 30, right: 8, top: 5, bottom: 5 })
+                    .margin(egui::Margin { left: 30, right: 26, top: 5, bottom: 5 })
                     .desired_width(240.0 - 38.0),
             )
         })
@@ -120,7 +120,25 @@ fn search_box(ui: &mut egui::Ui, text: &mut String) -> egui::Response {
         egui::FontId::proportional(11.0),
         v(dark, "text-muted"),
     );
-    resp
+    // Trailing clear (X) button, shown only while there is text.
+    let mut cleared = false;
+    if !text.is_empty() {
+        let rect = egui::Rect::from_center_size(resp.rect.right_center() - egui::vec2(14.0, 0.0), egui::vec2(18.0, 18.0));
+        let x = ui.interact(rect, resp.id.with("clear"), egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+        let color = if x.hovered() {
+            ui.painter().rect_filled(rect, 4.0, v(dark, "sidebar-hover"));
+            v(dark, "text-secondary")
+        } else {
+            v(dark, "text-muted")
+        };
+        ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, "\u{f00d}", egui::FontId::proportional(10.0), color);
+        if x.clicked() {
+            text.clear();
+            resp.request_focus();
+            cleared = true;
+        }
+    }
+    (resp, cleared)
 }
 
 pub fn filter_bar(ui: &mut egui::Ui, view: &mut RepoView) {
@@ -143,8 +161,8 @@ pub fn filter_bar(ui: &mut egui::Ui, view: &mut RepoView) {
         let text_c = v(dark, "ctrl-text");
         let f12 = egui::FontId::proportional(12.0);
         // Search box with its modifiers tucked right next to it.
-        let r = search_box(ui, &mut inputs.text);
-        apply |= enter(ui, &r);
+        let (r, cleared) = search_box(ui, &mut inputs.text);
+        apply |= enter(ui, &r) || cleared;
         ui.spacing_mut().item_spacing.x = 2.0;
         apply |= text_toggle(ui, &mut inputs.regex, ".*", "Regex");
         apply |= text_toggle(ui, &mut inputs.match_case, "Cc", "Match case");

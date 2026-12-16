@@ -217,6 +217,7 @@ pub fn show(ctx: &egui::Context, view: &mut RepoView, settings: &mut Settings) {
 
 enum DialogAction {
     AcceptOne(String, bool),
+    AcceptAll(bool),
     ResolveSimple,
     Merge,
     Close,
@@ -263,6 +264,15 @@ fn conflicts_dialog(ctx: &egui::Context, view: &mut RepoView, settings: &mut Set
     match action {
         Some(DialogAction::AcceptOne(path, yours)) => {
             view.run(Op::AcceptSide { paths: vec![path], yours });
+        }
+        Some(DialogAction::AcceptAll(yours)) => {
+            let paths: Vec<String> = match &dialog.info {
+                Some(Ok((_, files))) => files.iter().map(|f| f.path.clone()).collect(),
+                _ => Vec::new(),
+            };
+            if !paths.is_empty() {
+                view.run(Op::AcceptSide { paths, yours });
+            }
         }
         Some(DialogAction::ResolveSimple) => {
             let paths = match &dialog.info {
@@ -381,6 +391,13 @@ fn conflicts_body(
                     .clicked()
                 {
                     *action = Some(DialogAction::ResolveSimple);
+                }
+                let can = !busy && !files.is_empty();
+                if dlg_btn(ui, &pal, "Accept All Yours", false, can).on_hover_text("Take our side for every unresolved file").clicked() {
+                    *action = Some(DialogAction::AcceptAll(true));
+                }
+                if dlg_btn(ui, &pal, "Accept All Theirs", false, can).on_hover_text("Take their side for every unresolved file").clicked() {
+                    *action = Some(DialogAction::AcceptAll(false));
                 }
                 let eye = ui.add(
                     egui::Button::new(RichText::new("\u{f06e} \u{f0d7}").color(pal.icon)).frame(false).min_size(egui::vec2(36.0, 30.0)),
@@ -575,7 +592,22 @@ fn accept_op(path: &str, side: Side) -> Op {
 
 /// Continue / Skip / Abort buttons for the operation in progress (state banner).
 pub fn continue_buttons(ui: &mut egui::Ui, state: RepoState, busy: bool, op: &mut Option<Op>) {
-    ui.horizontal(|ui| {
+    use super::commit_panel::{design_button, BtnKind};
+    // Laid out right-to-left, so the order is reversed: Continue ends up leftmost.
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        let aborts: Vec<(&str, Op)> = match state {
+            RepoState::Merging => vec![("Abort Merge", Op::MergeAbort)],
+            RepoState::Rebasing => vec![("Abort Rebase", Op::RebaseAbort), ("Skip Commit", Op::RebaseSkip)],
+            RepoState::CherryPicking => vec![("Abort Cherry-Pick", Op::CherryPickAbort), ("Skip", Op::CherryPickSkip)],
+            RepoState::Reverting => vec![("Abort Revert", Op::RevertAbort)],
+            RepoState::Normal => vec![],
+        };
+        for (label, o) in aborts {
+            let (icon, kind) = if label.starts_with("Abort") { ("\u{f00d}", BtnKind::Danger) } else { ("\u{f0e2}", BtnKind::Normal) };
+            if design_button(ui, icon, label, kind, !busy).clicked() {
+                *op = Some(o);
+            }
+        }
         let (label, o) = match state {
             RepoState::Merging => ("Commit Merge", Some(Op::MergeContinue)),
             RepoState::Rebasing => ("Continue Rebase", Some(Op::RebaseContinue)),
@@ -584,19 +616,7 @@ pub fn continue_buttons(ui: &mut egui::Ui, state: RepoState, busy: bool, op: &mu
             RepoState::Normal => ("", None),
         };
         if let Some(o) = o {
-            if ui.add_enabled(!busy, egui::Button::new(label)).clicked() {
-                *op = Some(o);
-            }
-        }
-        let aborts: Vec<(&str, Op)> = match state {
-            RepoState::Merging => vec![("Abort Merge", Op::MergeAbort)],
-            RepoState::Rebasing => vec![("Skip Commit", Op::RebaseSkip), ("Abort Rebase", Op::RebaseAbort)],
-            RepoState::CherryPicking => vec![("Skip", Op::CherryPickSkip), ("Abort Cherry-Pick", Op::CherryPickAbort)],
-            RepoState::Reverting => vec![("Abort Revert", Op::RevertAbort)],
-            RepoState::Normal => vec![],
-        };
-        for (label, o) in aborts {
-            if ui.add_enabled(!busy, egui::Button::new(label)).clicked() {
+            if design_button(ui, "\u{f00c}", label, BtnKind::Primary, !busy).clicked() {
                 *op = Some(o);
             }
         }
