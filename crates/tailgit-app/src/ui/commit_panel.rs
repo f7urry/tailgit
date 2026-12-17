@@ -101,6 +101,8 @@ pub fn show(ui: &mut egui::Ui, view: &mut RepoView, settings: &mut Settings) {
         let total = conflicts.len() + staged.len() + unstaged.len() + untracked.len();
         let file_count = RichText::new(format!("{total} files")).size(12.0).color(secondary);
         let mut tree = settings.commit_files_tree;
+        // Tree mode: Some(true) = expand every folder this frame, Some(false) = collapse every folder.
+        let mut force: Option<bool> = None;
         let collapsed = settings.commit_files_collapsed;
         if panel_header(ui, "Changes", collapsed, |ui| {
             ui.label(file_count);
@@ -115,6 +117,19 @@ pub fn show(ui: &mut egui::Ui, view: &mut RepoView, settings: &mut Settings) {
                         .clicked()
                     {
                         tree = is_tree;
+                    }
+                }
+                if tree {
+                    ui.add_space(4.0);
+                    for (open, glyph, hover) in [(false, "\u{f102}", "Collapse all folders"), (true, "\u{f103}", "Expand all folders")] {
+                        let icon = RichText::new(glyph).size(12.0).color(muted);
+                        if ui
+                            .add(egui::Button::new(icon).frame_when_inactive(false).corner_radius(4.0).min_size(egui::vec2(24.0, 22.0)))
+                            .on_hover_text(hover)
+                            .clicked()
+                        {
+                            force = Some(open);
+                        }
                     }
                 }
             }
@@ -219,9 +234,9 @@ pub fn show(ui: &mut egui::Ui, view: &mut RepoView, settings: &mut Settings) {
                         }
                     });
                 }
-                section(ui, "Staged Changes", "st_staged", &keep(&staged), true, tree, &selection, &mut actions);
-                section(ui, "Changes", "st_unstaged", &keep(&unstaged), false, tree, &selection, &mut actions);
-                section(ui, "Unversioned Files", "st_untracked", &keep(&untracked), false, tree, &selection, &mut actions);
+                section(ui, "Staged Changes", "st_staged", &keep(&staged), true, tree, force, &selection, &mut actions);
+                section(ui, "Changes", "st_unstaged", &keep(&unstaged), false, tree, force, &selection, &mut actions);
+                section(ui, "Unversioned Files", "st_untracked", &keep(&untracked), false, tree, force, &selection, &mut actions);
                 if view.status.is_empty() {
                     ui.weak("Nothing to commit, working tree clean");
                 }
@@ -253,6 +268,7 @@ fn section(
     entries: &[StatusEntry],
     staged: bool,
     tree: bool,
+    force: Option<bool>,
     selection: &Option<(bool, String)>,
     actions: &mut Vec<Action>,
 ) {
@@ -280,6 +296,9 @@ fn section(
                     root.insert(e);
                 }
                 root.compact();
+                if let Some(open) = force {
+                    root.set_open_all(ui.ctx(), id, "", open);
+                }
                 tree_rows(ui, &root, id, "", staged, selection, actions);
             } else {
                 for e in entries {
@@ -349,12 +368,28 @@ impl<'a> Node<'a> {
         }
     }
 
+    /// Opens or closes every folder below this node, including ones hidden inside collapsed parents.
+    fn set_open_all(&self, ctx: &egui::Context, id: &str, prefix: &str, open: bool) {
+        for (name, child) in &self.dirs {
+            let full = if prefix.is_empty() { name.clone() } else { format!("{prefix}/{name}") };
+            let mut state = egui::collapsing_header::CollapsingState::load_with_default_open(ctx, dir_id(id, &full), true);
+            state.set_open(open);
+            state.store(ctx);
+            child.set_open_all(ctx, id, &full, open);
+        }
+    }
+
     fn paths(&self, out: &mut Vec<String>) {
         for d in self.dirs.values() {
             d.paths(out);
         }
         out.extend(self.files.iter().map(|e| e.path.clone()));
     }
+}
+
+/// Stable id of a tree folder's open state (independent of nesting, so it can be set from outside).
+fn dir_id(section: &str, dir: &str) -> egui::Id {
+    egui::Id::unique(("commit_tree_dir", section, dir))
 }
 
 fn tree_rows(
@@ -371,7 +406,7 @@ fn tree_rows(
         let full = if prefix.is_empty() { name.clone() } else { format!("{prefix}/{name}") };
         let mut paths = Vec::new();
         child.paths(&mut paths);
-        let state = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), ui.make_persistent_id((id, &full)), true);
+        let state = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), dir_id(id, &full), true);
         state
             .show_header(ui, |ui| {
                 let mut checked = staged;
