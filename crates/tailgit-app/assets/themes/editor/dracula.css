@@ -1,0 +1,30 @@
+/* @name: Dracula */
+/* @mode: dark */
+/* @kind: editor */
+/* Variables not listed here fall back to Darcula. */
+:root {
+  --editor-bg: #282a36;
+  --editor-text: #f8f8f2;
+  --editor-lineno: #6272a4;
+  --editor-sep: #44475a;
+  --editor-icon: #bfc3d6;
+  --editor-icon-dim: #6272a4;
+  --editor-link: #8be9fd;
+  --editor-hover: #44475a;
+  --editor-fold: #21222c;
+  --editor-btn-border: #6272a4;
+
+  --syntax-keyword: #ff79c6;
+  --syntax-string: #f1fa8c;
+  --syntax-number: #bd93f9;
+  --syntax-comment: #6272a4;
+  --syntax-annotation: #50fa7b;
+  --syntax-method: #50fa7b;
+  --syntax-field: #8be9fd;
+
+  --merge-side-fill: #21222c;
+  --merge-side-border: #44475a;
+  --merge-result-fill: #44475a;
+  --merge-applied-fill: #343746;
+  --merge-applied-border: #44475a;
+}

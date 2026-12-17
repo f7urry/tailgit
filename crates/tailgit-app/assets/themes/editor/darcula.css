@@ -1,0 +1,38 @@
+/* @name: Darcula */
+/* @mode: dark */
+/* @kind: editor */
+:root {
+  /* Editor surface */
+  --editor-bg: #1e1f22;
+  --editor-text: #bcbec4;
+  --editor-lineno: #6e727a;
+  --editor-sep: #393b3f;
+  --editor-icon: #9da0aa;
+  --editor-icon-dim: #5c5f66;
+  --editor-link: #548af7;
+  --editor-hover: #393b3f;
+  --editor-fold: #2b2d30;
+  --editor-btn-border: #57595e;
+  --editor-primary: #3574f0;
+  --editor-thumb: #ffffff46;
+
+  /* Syntax */
+  --syntax-keyword: #cf8e6d;
+  --syntax-string: #6aab73;
+  --syntax-number: #2aacb8;
+  --syntax-comment: #7a7e85;
+  --syntax-annotation: #b3ae60;
+  --syntax-method: #56a8f5;
+  --syntax-field: #c77dbb;
+
+  /* Merge window */
+  --merge-side-fill: #2b2d30;
+  --merge-side-border: #585a5f;
+  --merge-result-fill: #424448;
+  --merge-applied-fill: #36383c;
+  --merge-applied-border: #4e5055;
+  --merge-conflict-side-fill: #4a3234;
+  --merge-conflict-border: #8c5254;
+  --merge-conflict-fill: #5e383a;
+  --merge-conflict-mark: #965456;
+}

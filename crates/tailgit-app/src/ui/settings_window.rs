@@ -2,6 +2,8 @@
 
 use eframe::egui::{self, RichText};
 
+use crate::theme::css::EDITOR_FOLLOW_APP;
+use crate::ui::conflicts::syntax::{self, Lang};
 use crate::settings::{Appearance, LabelPosition, LabelPrefs, LabelStyle, RefColumns, Settings, SplitOrientation, TagStyle};
 
 /// Egui temp-data keys read by the diff view.
@@ -292,7 +294,7 @@ fn appearance_card(ui: &mut egui::Ui, s: &mut Settings, min_h: f32) -> f32 {
                 }
             }
             let (light, dark_name) = (s.light_scheme.clone(), s.dark_scheme.clone());
-            let export = ctrl_button(&mut c[3], "Export…", sz).on_hover_text("Save the selected light or dark scheme as a .css theme file");
+            let export = ctrl_button(&mut c[3], "Export…", sz).on_hover_text("Save the selected app or editor scheme as a .css theme file");
             egui::Popup::menu(&export).show(|ui| {
                 for (label, name, is_dark) in [(format!("Light: {light}"), &light, false), (format!("Dark: {dark_name}"), &dark_name, true)] {
                     if ui.button(label).clicked() {
@@ -305,6 +307,20 @@ fn appearance_card(ui: &mut egui::Ui, s: &mut Settings, min_h: f32) -> f32 {
                         }
                     }
                 }
+                ui.separator();
+                let editors = [(false, s.editor_light_scheme.clone()), (true, s.editor_dark_scheme.clone())];
+                for (is_dark, name) in editors {
+                    let mode = if is_dark { "dark" } else { "light" };
+                    if ui.button(format!("Editor {mode}: {}", editor_scheme_label(&name))).clicked() {
+                        ui.close();
+                        let file = format!("{}-editor-{mode}.css", name.to_lowercase().replace(' ', "-"));
+                        if let Some(dest) = rfd::FileDialog::new().add_filter("CSS theme", &["css"]).set_file_name(file).save_file() {
+                            if let Err(e) = crate::theme::css::export_editor(is_dark, &dest) {
+                                ui.ctx().data_mut(|d| d.insert_temp(egui::Id::NULL.with("theme_error"), e));
+                            }
+                        }
+                    }
+                }
             });
         });
         let err: Option<String> = ui.ctx().data(|d| d.get_temp(egui::Id::NULL.with("theme_error")));
@@ -312,6 +328,73 @@ fn appearance_card(ui: &mut egui::Ui, s: &mut Settings, min_h: f32) -> f32 {
             ui.label(RichText::new(e).small().color(crate::theme::sys::red(dark(ui))));
         }
     })
+}
+
+/// Java sample for the editor preview: keyword, string, number, comment, annotation, method and field colors.
+const EDITOR_PREVIEW: &str = "public class Greeter {\n    private final String prefix;\n    // Greets someone politely\n    @Override\n    public String greet(String name) {\n        return prefix + name.repeat(2) + \"!\" + MAX_COUNT;\n    }\n}";
+
+fn editor_scheme_label(name: &str) -> String {
+    if name == EDITOR_FOLLOW_APP { "Same as app scheme".into() } else { name.into() }
+}
+
+fn editor_card(ui: &mut egui::Ui, s: &mut Settings) {
+    card(ui, "Editor Theme & Color Scheme", "Merge & file editor", 0.0, |ui| {
+        let total = ui.available_width();
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = 16.0;
+            ui.allocate_ui_with_layout(egui::vec2((total - 16.0) * 7.0 / 12.0, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+                ui.spacing_mut().item_spacing.y = 10.0;
+                let registry = crate::theme::css::registry();
+                let w = ui.available_width();
+                ui.columns(2, |c| {
+                    for (ui, (label, is_dark)) in c.iter_mut().zip([("Light editor scheme", false), ("Dark editor scheme", true)]) {
+                        ui.spacing_mut().item_spacing.y = 4.0;
+                        caption(ui, label);
+                        let current = if is_dark { &mut s.editor_dark_scheme } else { &mut s.editor_light_scheme };
+                        combo_full(("editor_scheme", is_dark), editor_scheme_label(current), w / 2.0 - 10.0).show_ui(ui, |ui| {
+                            ui.selectable_value(current, EDITOR_FOLLOW_APP.to_string(), "Same as app scheme");
+                            ui.separator();
+                            for scheme in registry.editor_names(is_dark) {
+                                let text = if scheme.builtin { scheme.name.clone() } else { format!("{} (custom)", scheme.name) };
+                                ui.selectable_value(current, scheme.name.clone(), text);
+                            }
+                        });
+                    }
+                });
+                ui.label(
+                    RichText::new("Colors of the merge window, file editor and conflicts dialog. Add your own with Import… using a .css file marked /* @kind: editor */.")
+                        .size(11.5)
+                        .color(v(ui, "text-muted")),
+                );
+            });
+            ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+                ui.spacing_mut().item_spacing.y = 4.0;
+                let d = dark(ui);
+                caption(ui, if d { "Preview (dark)" } else { "Preview (light)" });
+                let pal = syntax::palette(d);
+                let font = egui::FontId::monospace(11.5);
+                let line_h = 16.0;
+                egui::Frame::new()
+                    .fill(pal.bg)
+                    .stroke(egui::Stroke::new(1.0, v(ui, "ctrl-divider")))
+                    .corner_radius(egui::CornerRadius::same(8))
+                    .inner_margin(egui::Margin::symmetric(8, 8))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.horizontal_top(|ui| {
+                            ui.spacing_mut().item_spacing.x = 10.0;
+                            let lines = EDITOR_PREVIEW.lines().count();
+                            let gutter: Vec<String> = (1..=lines).map(|n| n.to_string()).collect();
+                            let mut job = egui::text::LayoutJob::default();
+                            job.append(&gutter.join("\n"), 0.0, egui::TextFormat { font_id: font.clone(), color: pal.lineno, line_height: Some(line_h), ..Default::default() });
+                            ui.add(egui::Label::new(job).selectable(false));
+                            let code = syntax::job(EDITOR_PREVIEW, Lang::Java, &pal, &font, line_h);
+                            ui.add(egui::Label::new(code).selectable(false).truncate());
+                        });
+                    });
+            });
+        });
+    });
 }
 
 fn typography_card(ui: &mut egui::Ui, s: &mut Settings, min_h: f32) -> f32 {
@@ -550,6 +633,8 @@ fn reset_defaults(s: &mut Settings) {
     s.appearance = d.appearance;
     s.light_scheme = d.light_scheme;
     s.dark_scheme = d.dark_scheme;
+    s.editor_light_scheme = d.editor_light_scheme;
+    s.editor_dark_scheme = d.editor_dark_scheme;
     s.ui_font = d.ui_font;
     s.ui_font_size = d.ui_font_size;
     s.ui_font_weight = d.ui_font_weight;
@@ -581,6 +666,7 @@ fn snapshot(s: &Settings) -> impl PartialEq {
         (s.merge_auto_apply, s.label_position, s.label_style, s.branch_click_split, s.split_orientation),
         (s.pull_merge, s.pull_rebase, s.pull_ff),
         (s.tag_position, s.tag_style, s.ref_columns),
+        (s.editor_light_scheme.clone(), s.editor_dark_scheme.clone()),
     )
 }
 
@@ -677,6 +763,7 @@ pub fn show(ctx: &egui::Context, open: &mut bool, s: &mut Settings) -> bool {
                         ui.ctx().data_mut(|d| d.insert_temp(egui::Id::NULL.with("settings_row_h"), want));
                         ui.ctx().request_repaint();
                     }
+                    editor_card(ui, s);
                 }
                 if matches!(tab, Tab::History) {
                     history_card(ui, s);
@@ -722,6 +809,8 @@ pub fn show(ctx: &egui::Context, open: &mut bool, s: &mut Settings) -> bool {
     }
     let changed = before != snapshot(s);
     if changed {
+        // Scheme changes are applied after this returns; draw them on the next frame.
+        ctx.request_repaint();
         s.trim_recent();
         s.save();
     }

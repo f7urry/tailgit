@@ -41,6 +41,12 @@ pub struct Settings {
     /// Color scheme used in dark appearance.
     #[serde(default = "default_dark_scheme")]
     pub dark_scheme: String,
+    /// Editor (merge window, file editor) scheme in light appearance; "App" follows `light_scheme`.
+    #[serde(default = "default_editor_light_scheme")]
+    pub editor_light_scheme: String,
+    /// Editor scheme in dark appearance; "App" follows `dark_scheme`.
+    #[serde(default = "default_editor_dark_scheme")]
+    pub editor_dark_scheme: String,
     /// Interface font family: "Inter" (bundled), "System" (SF Pro) or any installed family.
     #[serde(default = "default_ui_font")]
     pub ui_font: String,
@@ -193,6 +199,8 @@ impl LogColumns {
 fn default_ui_font() -> String { "Inter".into() }
 fn default_light_scheme() -> String { crate::theme::css::DEFAULT_LIGHT.into() }
 fn default_dark_scheme() -> String { crate::theme::css::DEFAULT_DARK.into() }
+fn default_editor_light_scheme() -> String { crate::theme::css::DEFAULT_EDITOR_LIGHT.into() }
+fn default_editor_dark_scheme() -> String { crate::theme::css::DEFAULT_EDITOR_DARK.into() }
 fn default_ui_font_weight() -> f32 { 450.0 }
 fn default_ui_font_size() -> f32 { 13.0 }
 fn default_diff_font_size() -> f32 { 12.5 }
@@ -425,6 +433,7 @@ mod tests {
         assert_eq!(s.log_columns.visible, [true, false, true]);
         assert_eq!(s.tag_position, LabelPosition::Bottom);
         assert_eq!(s.tag_style, TagStyle::Colorful);
+        assert_eq!((s.editor_light_scheme.as_str(), s.editor_dark_scheme.as_str()), ("IntelliJ Light", "Darcula"));
     }
 
     #[test]

@@ -1,4 +1,4 @@
-//! Small token-based highlighter for the merge window (IntelliJ "Light" / "Dark" colours).
+//! Small token-based highlighter for the merge window and file editor (colours from the editor scheme).
 //!
 //! It is deliberately simple (no multi-line state): keywords, strings, numbers, comments,
 //! annotations, method names, constants and field declarations are enough to read a diff.
@@ -76,77 +76,47 @@ pub struct Palette {
     pub thumb: Color32,
 }
 
-const fn c(r: u8, g: u8, b: u8) -> Color32 {
-    Color32::from_rgb(r, g, b)
-}
-
+/// Colours of the active editor scheme (see `theme::css`, `/* @kind: editor */`).
 pub fn palette(dark: bool) -> Palette {
-    if dark {
-        Palette {
-            bg: c(30, 31, 34),
-            text: c(188, 190, 196),
-            keyword: c(207, 142, 109),
-            string: c(106, 171, 115),
-            number: c(42, 172, 184),
-            comment: c(122, 126, 133),
-            annotation: c(179, 174, 96),
-            method: c(86, 168, 245),
-            field: c(199, 125, 187),
-            lineno: c(110, 114, 122),
-            sep: c(57, 59, 63),
-            icon: c(157, 160, 170),
-            icon_dim: c(92, 95, 102),
-            link: c(84, 138, 247),
-            hover: c(57, 59, 63),
-            fold: c(43, 45, 48),
-            btn_border: c(87, 89, 94),
-            primary: c(53, 116, 240),
-            side_fill: c(43, 45, 48),
-            side_border: c(88, 90, 95),
-            result_fill: c(66, 68, 72),
-            applied_fill: c(54, 56, 60),
-            applied_border: c(78, 80, 85),
-            conflict_side_fill: c(74, 50, 52),
-            conflict_border: c(140, 82, 84),
-            conflict_fill: c(94, 56, 58),
-            conflict_mark: c(150, 84, 86),
-            thumb: Color32::from_white_alpha(70),
-        }
-    } else {
-        Palette {
-            bg: Color32::WHITE,
-            text: c(8, 8, 8),
-            keyword: c(0, 51, 179),
-            string: c(6, 125, 23),
-            number: c(23, 80, 235),
-            comment: c(140, 140, 140),
-            annotation: c(158, 136, 13),
-            method: c(0, 98, 122),
-            field: c(135, 16, 148),
-            lineno: c(153, 153, 153),
-            sep: c(235, 236, 240),
-            icon: c(108, 112, 126),
-            icon_dim: c(190, 192, 198),
-            link: c(53, 116, 240),
-            hover: c(235, 236, 240),
-            fold: c(247, 248, 250),
-            btn_border: c(201, 204, 214),
-            primary: c(53, 116, 240),
-            side_fill: c(242, 242, 242),
-            side_border: c(196, 196, 196),
-            result_fill: c(216, 216, 216),
-            applied_fill: c(228, 228, 228),
-            applied_border: c(205, 205, 205),
-            conflict_side_fill: c(255, 228, 224),
-            conflict_border: c(240, 170, 160),
-            conflict_fill: c(255, 206, 201),
-            conflict_mark: c(255, 190, 184),
-            thumb: Color32::from_black_alpha(60),
-        }
-    }
+    Palette::from_scheme(&crate::theme::css::editor_scheme(dark))
 }
 
 impl Palette {
+    /// Reads every field from a resolved editor scheme's `--editor-*`, `--syntax-*` and `--merge-*` variables.
+    pub fn from_scheme(s: &crate::theme::css::Scheme) -> Palette {
+        let v = |k: &str| s.color(k);
+        Palette {
+            bg: v("editor-bg"),
+            text: v("editor-text"),
+            keyword: v("syntax-keyword"),
+            string: v("syntax-string"),
+            number: v("syntax-number"),
+            comment: v("syntax-comment"),
+            annotation: v("syntax-annotation"),
+            method: v("syntax-method"),
+            field: v("syntax-field"),
+            lineno: v("editor-lineno"),
+            sep: v("editor-sep"),
+            icon: v("editor-icon"),
+            icon_dim: v("editor-icon-dim"),
+            link: v("editor-link"),
+            hover: v("editor-hover"),
+            fold: v("editor-fold"),
+            btn_border: v("editor-btn-border"),
+            primary: v("editor-primary"),
+            side_fill: v("merge-side-fill"),
+            side_border: v("merge-side-border"),
+            result_fill: v("merge-result-fill"),
+            applied_fill: v("merge-applied-fill"),
+            applied_border: v("merge-applied-border"),
+            conflict_side_fill: v("merge-conflict-side-fill"),
+            conflict_border: v("merge-conflict-border"),
+            conflict_fill: v("merge-conflict-fill"),
+            conflict_mark: v("merge-conflict-mark"),
+            thumb: v("editor-thumb"),
+        }
+    }
+
     fn color(&self, k: Kind) -> Color32 {
         match k {
             Kind::Plain => self.text,

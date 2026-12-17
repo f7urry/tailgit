@@ -91,13 +91,16 @@ impl eframe::App for TailApp {
         }
         if self.show_settings {
             let prev_appearance = self.settings.appearance;
-            let prev_schemes = (self.settings.light_scheme.clone(), self.settings.dark_scheme.clone());
+            let schemes = |s: &crate::settings::Settings| {
+                [s.light_scheme.clone(), s.dark_scheme.clone(), s.editor_light_scheme.clone(), s.editor_dark_scheme.clone()]
+            };
+            let prev_schemes = schemes(&self.settings);
             if ui::settings_window::show(&ctx, &mut self.show_settings, &mut self.settings) {
                 ui::settings_window::publish(&ctx, &self.settings);
                 if self.settings.appearance != prev_appearance {
                     crate::theme::apply_appearance(&ctx, self.settings.appearance);
                 }
-                if (&self.settings.light_scheme, &self.settings.dark_scheme) != (&prev_schemes.0, &prev_schemes.1) {
+                if schemes(&self.settings) != prev_schemes {
                     crate::theme::apply_schemes(&ctx, &self.settings, false);
                 }
                 crate::theme::apply_text_options(&ctx, self.settings.text_hinting, self.settings.text_subpixel);

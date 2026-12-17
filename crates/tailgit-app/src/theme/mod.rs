@@ -46,7 +46,7 @@ pub fn var(dark: bool, key: &str) -> Color32 {
 }
 
 pub fn install(ctx: &egui::Context, settings: &crate::settings::Settings) {
-    css::select(&settings.light_scheme, &settings.dark_scheme, false);
+    css::select(&settings.light_scheme, &settings.dark_scheme, &settings.editor_light_scheme, &settings.editor_dark_scheme, false);
     install_fonts(ctx, &settings.ui_font, settings.ui_font_weight);
     apply_font_size(ctx, settings.ui_font_size);
     apply_text_options(ctx, settings.text_hinting, settings.text_subpixel);
@@ -64,7 +64,7 @@ pub fn apply_text_options(ctx: &egui::Context, hinting: bool, subpixel: bool) {
 
 /// Re-selects the color schemes (optionally re-reading the themes folder) and rebuilds both styles.
 pub fn apply_schemes(ctx: &egui::Context, settings: &crate::settings::Settings, reload: bool) {
-    css::select(&settings.light_scheme, &settings.dark_scheme, reload);
+    css::select(&settings.light_scheme, &settings.dark_scheme, &settings.editor_light_scheme, &settings.editor_dark_scheme, reload);
     apply_font_size(ctx, settings.ui_font_size);
     apply_text_options(ctx, settings.text_hinting, settings.text_subpixel);
 }

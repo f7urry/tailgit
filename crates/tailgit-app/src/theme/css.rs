@@ -5,6 +5,11 @@
 //! schemes live in `assets/themes/`; users add their own by dropping a file in
 //! `<config dir>/themes/`. Missing variables fall back to the default scheme of
 //! the same mode (Crisp / Modern).
+//!
+//! Files with `/* @kind: editor */` are editor schemes (merge window, file
+//! editor): `--editor-*`, `--syntax-*` and `--merge-*` variables, falling back
+//! to IntelliJ Light / Darcula. The editor scheme name [`EDITOR_FOLLOW_APP`]
+//! derives the editor colors from the active app scheme.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -14,19 +19,30 @@ use eframe::egui::Color32;
 
 pub const DEFAULT_LIGHT: &str = "Crisp";
 pub const DEFAULT_DARK: &str = "Modern";
+pub const DEFAULT_EDITOR_LIGHT: &str = "IntelliJ Light";
+pub const DEFAULT_EDITOR_DARK: &str = "Darcula";
+/// Editor scheme name meaning "use the app scheme's colors".
+pub const EDITOR_FOLLOW_APP: &str = "App";
 
-const BUILTIN: [&str; 5] = [
+const BUILTIN: [&str; 10] = [
     include_str!("../../assets/themes/crisp.css"),
     include_str!("../../assets/themes/muddy.css"),
     include_str!("../../assets/themes/modern.css"),
     include_str!("../../assets/themes/monokai.css"),
     include_str!("../../assets/themes/dracula.css"),
+    include_str!("../../assets/themes/editor/intellij-light.css"),
+    include_str!("../../assets/themes/editor/github-light.css"),
+    include_str!("../../assets/themes/editor/darcula.css"),
+    include_str!("../../assets/themes/editor/monokai.css"),
+    include_str!("../../assets/themes/editor/dracula.css"),
 ];
 
 #[derive(Debug, Clone)]
 pub struct Scheme {
     pub name: String,
     pub dark: bool,
+    /// Editor scheme (`/* @kind: editor */`) rather than an app scheme.
+    pub editor: bool,
     /// Built into the app (false: loaded from the user's themes folder).
     pub builtin: bool,
     pub vars: HashMap<String, Color32>,
@@ -44,6 +60,7 @@ impl Scheme {
 pub fn parse(src: &str, fallback_name: &str, errors: &mut Vec<String>) -> Scheme {
     let mut name = fallback_name.to_string();
     let mut dark = false;
+    let mut editor = false;
     let mut body = String::new();
     // Strip comments, reading `@key: value` metadata from them.
     let mut rest = src;
@@ -55,6 +72,8 @@ pub fn parse(src: &str, fallback_name: &str, errors: &mut Vec<String>) -> Scheme
             name = v.trim().to_string();
         } else if let Some(v) = comment.strip_prefix("@mode:") {
             dark = v.trim().eq_ignore_ascii_case("dark");
+        } else if let Some(v) = comment.strip_prefix("@kind:") {
+            editor = v.trim().eq_ignore_ascii_case("editor");
         }
         rest = &rest[end..];
     }
@@ -90,7 +109,7 @@ pub fn parse(src: &str, fallback_name: &str, errors: &mut Vec<String>) -> Scheme
             None => errors.push(format!("{name}: invalid value for --{k}: `{v}`")),
         }
     }
-    Scheme { name, dark, builtin: false, vars, shadow }
+    Scheme { name, dark, editor, builtin: false, vars, shadow }
 }
 
 fn resolve(v: &str, lookup: &HashMap<&str, &str>, depth: u8) -> Option<Color32> {
@@ -153,23 +172,76 @@ pub struct Registry {
 }
 
 impl Registry {
+    /// App schemes of one mode.
     pub fn names(&self, dark: bool) -> impl Iterator<Item = &Scheme> {
-        self.schemes.iter().filter(move |s| s.dark == dark)
+        self.of_kind(dark, false)
     }
 
-    fn find(&self, name: &str, dark: bool) -> Option<&Scheme> {
-        self.names(dark).find(|s| s.name == name)
+    /// Editor schemes of one mode.
+    pub fn editor_names(&self, dark: bool) -> impl Iterator<Item = &Scheme> {
+        self.of_kind(dark, true)
     }
 
-    /// The named scheme merged over the mode's default (missing vars fall back).
-    pub fn resolved(&self, name: &str, dark: bool) -> Scheme {
-        let base_name = if dark { DEFAULT_DARK } else { DEFAULT_LIGHT };
-        let base = self.schemes.iter().find(|s| s.builtin && s.dark == dark && s.name == base_name).cloned().expect("built-in default scheme");
-        let Some(s) = self.find(name, dark).or_else(|| self.find(base_name, dark)) else { return base };
+    fn of_kind(&self, dark: bool, editor: bool) -> impl Iterator<Item = &Scheme> {
+        self.schemes.iter().filter(move |s| s.dark == dark && s.editor == editor)
+    }
+
+    /// The named scheme of a kind merged over that kind's default for the mode (missing vars fall back).
+    fn resolve_kind(&self, name: &str, dark: bool, editor: bool) -> Scheme {
+        let base_name = match (editor, dark) {
+            (false, false) => DEFAULT_LIGHT,
+            (false, true) => DEFAULT_DARK,
+            (true, false) => DEFAULT_EDITOR_LIGHT,
+            (true, true) => DEFAULT_EDITOR_DARK,
+        };
+        let find = |n: &str| self.of_kind(dark, editor).find(|s| s.name == n);
+        let base = self.of_kind(dark, editor).find(|s| s.builtin && s.name == base_name).cloned().expect("built-in default scheme");
+        let Some(s) = find(name).or_else(|| find(base_name)) else { return base };
         let mut out = base;
         out.name = s.name.clone();
         out.shadow = s.shadow;
         out.vars.extend(s.vars.iter().map(|(k, v)| (k.clone(), *v)));
+        out
+    }
+
+    /// The named app scheme merged over the mode's default (missing vars fall back).
+    pub fn resolved(&self, name: &str, dark: bool) -> Scheme {
+        self.resolve_kind(name, dark, false)
+    }
+
+    /// The named editor scheme merged over the mode's default editor scheme.
+    /// [`EDITOR_FOLLOW_APP`] maps the colors of the app scheme `app` instead.
+    pub fn resolved_editor(&self, name: &str, dark: bool, app: &Scheme) -> Scheme {
+        if name != EDITOR_FOLLOW_APP {
+            return self.resolve_kind(name, dark, true);
+        }
+        let mut out = self.resolve_kind(if dark { DEFAULT_EDITOR_DARK } else { DEFAULT_EDITOR_LIGHT }, dark, true);
+        out.name = EDITOR_FOLLOW_APP.into();
+        // Editor variable <- app variable; merge/conflict tints keep the editor default.
+        const MAP: [(&str, &str); 17] = [
+            ("editor-bg", "content-bg"),
+            ("editor-text", "text-primary"),
+            ("syntax-keyword", "purple"),
+            ("syntax-string", "green"),
+            ("syntax-number", "orange"),
+            ("syntax-comment", "text-muted"),
+            ("syntax-annotation", "yellow"),
+            ("syntax-method", "blue"),
+            ("syntax-field", "red"),
+            ("editor-lineno", "text-muted"),
+            ("editor-sep", "border"),
+            ("editor-icon", "text-secondary"),
+            ("editor-icon-dim", "text-muted"),
+            ("editor-link", "accent"),
+            ("editor-hover", "row-hover"),
+            ("editor-fold", "elevated-bg"),
+            ("editor-btn-border", "ctrl-border"),
+        ];
+        for (ed, from) in MAP {
+            if let Some(c) = app.vars.get(from) {
+                out.vars.insert(ed.into(), *c);
+            }
+        }
         out
     }
 }
@@ -195,7 +267,7 @@ pub fn load_all() -> Registry {
             match std::fs::read_to_string(&p) {
                 Ok(src) => {
                     let s = parse(&src, &stem, &mut errors);
-                    schemes.retain(|o| !(o.name == s.name && o.dark == s.dark));
+                    schemes.retain(|o| !(o.name == s.name && o.dark == s.dark && o.editor == s.editor));
                     schemes.push(s);
                 }
                 Err(e) => errors.push(format!("{}: {e}", p.display())),
@@ -225,7 +297,8 @@ impl Scheme {
     pub fn to_css(&self) -> String {
         let mut keys: Vec<&String> = self.vars.keys().collect();
         keys.sort();
-        let mut out = format!("/* @name: {} */\n/* @mode: {} */\n:root {{\n", self.name, if self.dark { "dark" } else { "light" });
+        let kind = if self.editor { "/* @kind: editor */\n" } else { "" };
+        let mut out = format!("/* @name: {} */\n/* @mode: {} */\n{kind}:root {{\n", self.name, if self.dark { "dark" } else { "light" });
         for k in keys {
             let c = self.vars[k];
             let hex = if c.a() == 255 {
@@ -249,12 +322,23 @@ pub fn export(name: &str, dark: bool, dest: &std::path::Path) -> Result<(), Stri
     std::fs::write(dest, registry().resolved(name, dark).to_css()).map_err(|e| e.to_string())
 }
 
+/// Writes the active editor scheme of one mode to `dest` (as an editor theme file).
+pub fn export_editor(dark: bool, dest: &std::path::Path) -> Result<(), String> {
+    let mut s = (*editor_scheme(dark)).clone();
+    if s.name == EDITOR_FOLLOW_APP {
+        s.name = format!("{} Editor", palette(dark).name);
+    }
+    std::fs::write(dest, s.to_css()).map_err(|e| e.to_string())
+}
+
 // ---- Active palette -------------------------------------------------------
 
 struct Active {
     registry: Arc<Registry>,
     light: Arc<Scheme>,
     dark: Arc<Scheme>,
+    editor_light: Arc<Scheme>,
+    editor_dark: Arc<Scheme>,
 }
 
 fn active() -> &'static RwLock<Active> {
@@ -263,7 +347,9 @@ fn active() -> &'static RwLock<Active> {
         let registry = load_all();
         let light = Arc::new(registry.resolved(DEFAULT_LIGHT, false));
         let dark = Arc::new(registry.resolved(DEFAULT_DARK, true));
-        RwLock::new(Active { registry: Arc::new(registry), light, dark })
+        let editor_light = Arc::new(registry.resolved_editor(DEFAULT_EDITOR_LIGHT, false, &light));
+        let editor_dark = Arc::new(registry.resolved_editor(DEFAULT_EDITOR_DARK, true, &dark));
+        RwLock::new(Active { registry: Arc::new(registry), light, dark, editor_light, editor_dark })
     })
 }
 
@@ -273,18 +359,26 @@ pub fn palette(dark: bool) -> Arc<Scheme> {
     if dark { a.dark.clone() } else { a.light.clone() }
 }
 
+/// Currently selected editor scheme for the given appearance.
+pub fn editor_scheme(dark: bool) -> Arc<Scheme> {
+    let a = active().read().unwrap_or_else(|e| e.into_inner());
+    if dark { a.editor_dark.clone() } else { a.editor_light.clone() }
+}
+
 pub fn registry() -> Arc<Registry> {
     active().read().unwrap_or_else(|e| e.into_inner()).registry.clone()
 }
 
-/// Selects schemes by name; `reload` re-reads the themes folder first.
-pub fn select(light: &str, dark: &str, reload: bool) {
+/// Selects app and editor schemes by name; `reload` re-reads the themes folder first.
+pub fn select(light: &str, dark: &str, editor_light: &str, editor_dark: &str, reload: bool) {
     let mut a = active().write().unwrap_or_else(|e| e.into_inner());
     if reload {
         a.registry = Arc::new(load_all());
     }
     a.light = Arc::new(a.registry.resolved(light, false));
     a.dark = Arc::new(a.registry.resolved(dark, true));
+    a.editor_light = Arc::new(a.registry.resolved_editor(editor_light, false, &a.light));
+    a.editor_dark = Arc::new(a.registry.resolved_editor(editor_dark, true, &a.dark));
 }
 
 #[cfg(test)]
@@ -330,5 +424,19 @@ mod tests {
         assert!(!muddy.shadow);
         assert_eq!(reg.resolved("Unknown", true).name, DEFAULT_DARK);
         assert_eq!(reg.names(true).count(), 3);
+
+        // Editor schemes: listed apart from app schemes, same-name schemes do not clash.
+        assert_eq!(reg.editor_names(false).count(), 2);
+        assert_eq!(reg.editor_names(true).count(), 3);
+        assert!(!reg.resolved("Monokai", true).vars.contains_key("syntax-keyword"));
+        let darcula = reg.resolved_editor(DEFAULT_EDITOR_DARK, true, &base);
+        assert_eq!(darcula.color("editor-bg"), Color32::from_rgb(30, 31, 34));
+        let monokai = reg.resolved_editor("Monokai", true, &base);
+        assert_eq!(monokai.vars.len(), darcula.vars.len(), "missing editor vars fall back to Darcula");
+        assert_eq!(reg.resolved_editor("Unknown", false, &base).name, DEFAULT_EDITOR_LIGHT);
+        let app_dark = reg.resolved("Monokai", true);
+        let follow = reg.resolved_editor(EDITOR_FOLLOW_APP, true, &app_dark);
+        assert_eq!(follow.color("editor-bg"), app_dark.color("content-bg"));
+        assert_eq!(follow.color("merge-conflict-fill"), darcula.color("merge-conflict-fill"));
     }
 }

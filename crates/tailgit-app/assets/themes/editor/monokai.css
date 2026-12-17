@@ -1,0 +1,30 @@
+/* @name: Monokai */
+/* @mode: dark */
+/* @kind: editor */
+/* Variables not listed here fall back to Darcula. */
+:root {
+  --editor-bg: #272822;
+  --editor-text: #f8f8f2;
+  --editor-lineno: #90908a;
+  --editor-sep: #3e3d32;
+  --editor-icon: #cfcfc2;
+  --editor-icon-dim: #75715e;
+  --editor-link: #66d9ef;
+  --editor-hover: #3e3d32;
+  --editor-fold: #2d2e2a;
+  --editor-btn-border: #49483e;
+
+  --syntax-keyword: #f92672;
+  --syntax-string: #e6db74;
+  --syntax-number: #ae81ff;
+  --syntax-comment: #75715e;
+  --syntax-annotation: #fd971f;
+  --syntax-method: #a6e22e;
+  --syntax-field: #66d9ef;
+
+  --merge-side-fill: #2d2e2a;
+  --merge-side-border: #49483e;
+  --merge-result-fill: #49483e;
+  --merge-applied-fill: #3e3d32;
+  --merge-applied-border: #49483e;
+}

@@ -1,0 +1,28 @@
+/* @name: GitHub Light */
+/* @mode: light */
+/* @kind: editor */
+/* Variables not listed here fall back to IntelliJ Light. */
+:root {
+  --editor-bg: #ffffff;
+  --editor-text: #1f2328;
+  --editor-lineno: #8c959f;
+  --editor-sep: #d0d7de;
+  --editor-icon: #656d76;
+  --editor-icon-dim: #afb8c1;
+  --editor-link: #0969da;
+  --editor-hover: #eaeef2;
+  --editor-fold: #f6f8fa;
+  --editor-btn-border: #d0d7de;
+  --editor-primary: #0969da;
+
+  --syntax-keyword: #cf222e;
+  --syntax-string: #0a3069;
+  --syntax-number: #0550ae;
+  --syntax-comment: #6e7781;
+  --syntax-annotation: #8250df;
+  --syntax-method: #8250df;
+  --syntax-field: #953800;
+
+  --merge-side-fill: #f6f8fa;
+  --merge-side-border: #d0d7de;
+}
