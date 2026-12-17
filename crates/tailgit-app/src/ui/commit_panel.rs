@@ -42,7 +42,9 @@ pub fn show(ui: &mut egui::Ui, view: &mut RepoView, settings: &mut Settings) {
         ui.spacing_mut().item_spacing = egui::vec2(8.0, 6.0);
         // ---- panel 1: Commit (amend + message + commit buttons)
         let staged_count = RichText::new(format!("{} staged", staged.len())).size(12.0).color(secondary);
-        if panel_header(ui, "Commit", settings.commit_msg_collapsed, staged_count) {
+        if panel_header(ui, "Commit", settings.commit_msg_collapsed, |ui| {
+            ui.label(staged_count);
+        }) {
             settings.commit_msg_collapsed = !settings.commit_msg_collapsed;
             settings.save();
         }
@@ -98,16 +100,37 @@ pub fn show(ui: &mut egui::Ui, view: &mut RepoView, settings: &mut Settings) {
         // ---- panel 2: Changes (toolbar + file sections)
         let total = conflicts.len() + staged.len() + unstaged.len() + untracked.len();
         let file_count = RichText::new(format!("{total} files")).size(12.0).color(secondary);
-        if panel_header(ui, "Changes", settings.commit_files_collapsed, file_count) {
+        let mut tree = settings.commit_files_tree;
+        let collapsed = settings.commit_files_collapsed;
+        if panel_header(ui, "Changes", collapsed, |ui| {
+            ui.label(file_count);
+            if !collapsed {
+                ui.add_space(4.0);
+                // Right-to-left: tree first so the pair reads "flat, tree".
+                for (is_tree, glyph, hover) in [(true, "\u{f0e8}", "Tree view"), (false, "\u{f03a}", "Flat view")] {
+                    let icon = RichText::new(glyph).size(12.0).color(if tree == is_tree { v("text-primary") } else { muted });
+                    if ui
+                        .add(egui::Button::selectable(tree == is_tree, icon).corner_radius(4.0).min_size(egui::vec2(24.0, 22.0)))
+                        .on_hover_text(hover)
+                        .clicked()
+                    {
+                        tree = is_tree;
+                    }
+                }
+            }
+        }) {
             settings.commit_files_collapsed = !settings.commit_files_collapsed;
+            settings.save();
+        }
+        if tree != settings.commit_files_tree {
+            settings.commit_files_tree = tree;
             settings.save();
         }
         if settings.commit_files_collapsed {
             return;
         }
-        let mut tree = settings.commit_files_tree;
 
-        // ---- toolbar: Stage All / Unstage All / Rollback + view toggle + file filter
+        // ---- toolbar: Stage All / Unstage All / Rollback + file filter
         ui.horizontal(|ui| {
             if design_button(ui, "\u{f00c}", "Stage All", BtnKind::Normal, !busy).clicked() {
                 actions.push(Action::Op(Op::StageAll));
@@ -162,23 +185,8 @@ pub fn show(ui: &mut egui::Ui, view: &mut RepoView, settings: &mut Settings) {
                     egui::FontId::proportional(11.0),
                     muted,
                 );
-                // Right-to-left: tree first so the pair reads "flat, tree".
-                for (is_tree, glyph, hover) in [(true, "\u{f0e8}", "Tree view"), (false, "\u{f03a}", "Flat view")] {
-                    let icon = RichText::new(glyph).size(12.0).color(if tree == is_tree { v("text-primary") } else { muted });
-                    if ui
-                        .add(egui::Button::selectable(tree == is_tree, icon).corner_radius(4.0).min_size(egui::vec2(26.0, 26.0)))
-                        .on_hover_text(hover)
-                        .clicked()
-                    {
-                        tree = is_tree;
-                    }
-                }
             });
         });
-        if tree != settings.commit_files_tree {
-            settings.commit_files_tree = tree;
-            settings.save();
-        }
         ui.add_space(2.0);
 
         // ---- file sections
@@ -383,8 +391,8 @@ fn tree_rows(
     }
 }
 
-/// Collapsible panel title row: chevron + title on the left, `right` text on the right. Returns true when clicked.
-fn panel_header(ui: &mut egui::Ui, title: &str, collapsed: bool, right: RichText) -> bool {
+/// Collapsible panel title row: chevron + title on the left, `right` drawn right-to-left on the right. Returns true when clicked.
+fn panel_header(ui: &mut egui::Ui, title: &str, collapsed: bool, right: impl FnOnce(&mut egui::Ui)) -> bool {
     let dark = ui.visuals().dark_mode;
     let mut clicked = false;
     ui.horizontal(|ui| {
@@ -398,9 +406,7 @@ fn panel_header(ui: &mut egui::Ui, title: &str, collapsed: bool, right: RichText
         job.append(&format!("{chevron}  "), 0.0, fmt(9.0, ui.visuals().weak_text_color()));
         job.append(title, 0.0, fmt(13.0, crate::theme::var(dark, "text-primary")));
         clicked = ui.add(egui::Button::new(job).frame(false)).clicked();
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.label(right);
-        });
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), right);
     });
     clicked
 }
