@@ -8,7 +8,15 @@ use git_core::partial::{LineKey, PartialKind};
 
 use crate::ops::Op;
 use crate::repo::DiffView;
+use crate::ui::conflicts::syntax::{self, Lang, Palette};
 use crate::ui::dialogs::{self, Dialog};
+
+/// Paints one line of code with syntax colors, vertically centered on `left_center`.
+fn paint_code(p: &egui::Painter, left_center: egui::Pos2, text: &str, lang: Lang, pal: &Palette, font: &FontId) {
+    let line_h = p.fonts_mut(|f| f.row_height(font));
+    let g = p.layout_job(syntax::job(&text.replace('\t', "    "), lang, pal, font, line_h));
+    p.galley(left_center - egui::vec2(0.0, g.size().y / 2.0), g, pal.text);
+}
 
 fn colors(dark: bool) -> (Color32, Color32, Color32) {
     use crate::theme::sys;
@@ -141,13 +149,17 @@ pub fn show(ui: &mut egui::Ui, diff: &mut DiffView, side_by_side: &mut bool, clo
     });
     let font = FontId::monospace(font_size);
     let row_h = (ui.fonts_mut(|f| f.row_height(&font)) + 3.0).max(18.0);
-    let weak = ui.visuals().weak_text_color();
+    // Code area uses the editor scheme (Settings › Editor Theme & Color Scheme).
+    let pal = syntax::palette(ui.visuals().dark_mode);
+    let lang = Lang::from_path(&diff.request.new_path);
+    let weak = pal.lineno;
 
     if *side_by_side {
         if partial_ok {
             ui.weak("Switch off Side-by-side to stage single changes or lines.");
         }
         let rows = &data.side_by_side;
+        ui.painter().rect_filled(ui.available_rect_before_wrap(), 0.0, pal.bg);
         egui::ScrollArea::both()
             .id_salt("diff_sbs")
             .auto_shrink([false, false])
@@ -167,16 +179,10 @@ pub fn show(ui: &mut egui::Ui, diff: &mut DiffView, side_by_side: &mut bool, clo
                                         p.rect_filled(rect, 0.0, fill);
                                     }
                                     p.text(rect.left_center(), egui::Align2::LEFT_CENTER, format!("{no:>5} "), font.clone(), weak);
-                                    p.text(
-                                        rect.left_center() + egui::vec2(48.0, 0.0),
-                                        egui::Align2::LEFT_CENTER,
-                                        text.replace('\t', "    "),
-                                        font.clone(),
-                                        ui.visuals().text_color(),
-                                    );
+                                    paint_code(&p, rect.left_center() + egui::vec2(48.0, 0.0), text, lang, &pal, &font);
                                 }
                                 None => {
-                                    p.rect_filled(rect, 0.0, ui.visuals().faint_bg_color);
+                                    p.rect_filled(rect, 0.0, pal.fold);
                                 }
                             }
                         }
@@ -217,7 +223,8 @@ pub fn show(ui: &mut egui::Ui, diff: &mut DiffView, side_by_side: &mut bool, clo
                 }
             }
         }
-        let accent = ui.visuals().hyperlink_color;
+        let accent = pal.link;
+        ui.painter().rect_filled(ui.available_rect_before_wrap(), 0.0, pal.bg);
         let sel_bg = ui.visuals().selection.bg_fill.gamma_multiply(0.55);
         let mut toggle: Vec<LineKey> = Vec::new();
         let mut toggle_block: Option<usize> = None;
@@ -237,7 +244,7 @@ pub fn show(ui: &mut egui::Ui, diff: &mut DiffView, side_by_side: &mut bool, clo
                     let p = ui.painter_at(rect);
                     match item {
                         L::Skip(n) => {
-                            p.rect_filled(rect, 0.0, ui.visuals().faint_bg_color);
+                            p.rect_filled(rect, 0.0, pal.fold);
                             p.text(
                                 rect.left_center() + egui::vec2(8.0, 0.0),
                                 egui::Align2::LEFT_CENTER,
@@ -248,7 +255,7 @@ pub fn show(ui: &mut egui::Ui, diff: &mut DiffView, side_by_side: &mut bool, clo
                         }
                         L::Header(b) => {
                             let keys = &blocks[*b];
-                            p.rect_filled(rect, 0.0, ui.visuals().faint_bg_color);
+                            p.rect_filled(rect, 0.0, pal.fold);
                             let all_selected = keys.iter().all(|k| diff.selected.contains(k));
                             let mut x = rect.left() + 8.0;
                             let mut link = |label: &str, tip: &str| -> bool {
@@ -261,7 +268,7 @@ pub fn show(ui: &mut egui::Ui, diff: &mut DiffView, side_by_side: &mut bool, clo
                                     .interact(r, ui.scope_id().with(("hunk", row, label)), egui::Sense::click())
                                     .on_hover_text(tip);
                                 if resp.hovered() {
-                                    p.rect_filled(r, 3.0, ui.visuals().widgets.hovered.weak_bg_fill);
+                                    p.rect_filled(r, 3.0, pal.hover);
                                 }
                                 p.galley(egui::pos2(x + 2.0, rect.center().y - galley.size().y / 2.0), galley, accent);
                                 x = r.right() + 10.0;
@@ -327,13 +334,7 @@ pub fn show(ui: &mut egui::Ui, diff: &mut DiffView, side_by_side: &mut bool, clo
                                 font.clone(),
                                 weak,
                             );
-                            p.text(
-                                rect.left_center() + egui::vec2(104.0, 0.0),
-                                egui::Align2::LEFT_CENTER,
-                                line.text.replace('\t', "    "),
-                                font.clone(),
-                                ui.visuals().text_color(),
-                            );
+                            paint_code(&p, rect.left_center() + egui::vec2(104.0, 0.0), &line.text, lang, &pal, &font);
                         }
                     }
                 }

@@ -338,7 +338,7 @@ fn editor_scheme_label(name: &str) -> String {
 }
 
 fn editor_card(ui: &mut egui::Ui, s: &mut Settings) {
-    card(ui, "Editor Theme & Color Scheme", "Merge & file editor", 0.0, |ui| {
+    card(ui, "Editor Theme & Color Scheme", "Diff, merge & file editor", 0.0, |ui| {
         let total = ui.available_width();
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = 16.0;
@@ -362,7 +362,7 @@ fn editor_card(ui: &mut egui::Ui, s: &mut Settings) {
                     }
                 });
                 ui.label(
-                    RichText::new("Colors of the merge window, file editor and conflicts dialog. Add your own with Import… using a .css file marked /* @kind: editor */.")
+                    RichText::new("Colors of the diff panel, merge window, file editor and conflicts dialog. Add your own with Import… using a .css file marked /* @kind: editor */.")
                         .size(11.5)
                         .color(v(ui, "text-muted")),
                 );

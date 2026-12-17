@@ -41,7 +41,7 @@ pub struct Settings {
     /// Color scheme used in dark appearance.
     #[serde(default = "default_dark_scheme")]
     pub dark_scheme: String,
-    /// Editor (merge window, file editor) scheme in light appearance; "App" follows `light_scheme`.
+    /// Editor (diff panel, merge window, file editor) scheme in light appearance; "App" follows `light_scheme`.
     #[serde(default = "default_editor_light_scheme")]
     pub editor_light_scheme: String,
     /// Editor scheme in dark appearance; "App" follows `dark_scheme`.
