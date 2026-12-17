@@ -1,12 +1,15 @@
 //! Commit tool window: staged / unstaged / untracked / conflicted files and the commit message.
 
+use std::collections::BTreeMap;
+
 use eframe::egui::{self, RichText};
 use git_core::status::StatusEntry;
 
 use crate::ops::Op;
 use crate::repo::RepoView;
+use crate::settings::Settings;
 use crate::ui::dialogs::{self, Dialog};
-use crate::ui::{file_label, status_kind};
+use crate::ui::{file_label, file_label_ex, status_kind};
 
 enum Action {
     Op(Op),
@@ -16,7 +19,7 @@ enum Action {
     Amend(bool),
 }
 
-pub fn show(ui: &mut egui::Ui, view: &mut RepoView) {
+pub fn show(ui: &mut egui::Ui, view: &mut RepoView, settings: &mut Settings) {
     let mut actions: Vec<Action> = Vec::new();
     let conflicts: Vec<StatusEntry> = view.conflicts().cloned().collect();
     let staged: Vec<StatusEntry> = view.status.iter().filter(|e| e.is_staged()).cloned().collect();
@@ -37,56 +40,74 @@ pub fn show(ui: &mut egui::Ui, view: &mut RepoView) {
 
     egui::CentralPanel::default().frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(10, 8))).show(ui, |ui| {
         ui.spacing_mut().item_spacing = egui::vec2(8.0, 6.0);
-        // ---- amend + message + commit buttons
-        ui.horizontal(|ui| {
-            let mut amend = view.amend;
-            if ui.checkbox(&mut amend, "Amend").changed() {
-                actions.push(Action::Amend(amend));
-            }
-            ui.label(RichText::new(format!("{} staged", staged.len())).size(12.0).color(secondary));
-        });
-        ui.add_space(2.0);
-        ui.label(RichText::new("Commit Message").size(12.5).color(v("text-primary")));
-        egui::Frame::new()
-            .fill(v("input-bg"))
-            .stroke(egui::Stroke::new(1.0, v("input-border")))
-            .corner_radius(6.0)
-            .inner_margin(egui::Margin::symmetric(10, 8))
-            .show(ui, |ui| {
-                egui::ScrollArea::vertical().id_salt("msg_scroll").max_height(110.0).show(ui, |ui| {
-                    ui.add(
-                        egui::TextEdit::multiline(&mut view.commit_message)
-                            .hint_text("Commit message")
-                            .font(egui::FontId::monospace(12.0))
-                            .frame(egui::Frame::NONE)
-                            .desired_rows(5)
-                            .desired_width(f32::INFINITY),
-                    );
-                });
+        // ---- panel 1: Commit (amend + message + commit buttons)
+        let staged_count = RichText::new(format!("{} staged", staged.len())).size(12.0).color(secondary);
+        if panel_header(ui, "Commit", settings.commit_msg_collapsed, staged_count) {
+            settings.commit_msg_collapsed = !settings.commit_msg_collapsed;
+            settings.save();
+        }
+        if !settings.commit_msg_collapsed {
+            ui.horizontal(|ui| {
+                let mut amend = view.amend;
+                if ui.checkbox(&mut amend, "Amend").changed() {
+                    actions.push(Action::Amend(amend));
+                }
             });
-        ui.horizontal(|ui| {
-            let can_commit = !busy
-                && conflicts.is_empty()
-                && !view.commit_message.trim().is_empty()
-                && (!staged.is_empty() || view.amend);
-            let msg = view.commit_message.clone();
-            let label = if view.amend { "Amend Commit" } else { "Commit" };
-            if design_button(ui, "", label, BtnKind::Normal, can_commit).clicked() {
-                actions.push(Action::Op(Op::Commit { message: msg.clone(), amend: view.amend, push_after: false }));
-            }
-            if design_button(ui, "", "Commit and Push\u{2026}", BtnKind::Primary, can_commit).clicked() {
-                actions.push(Action::Op(Op::Commit { message: msg, amend: view.amend, push_after: true }));
-            }
-            if !conflicts.is_empty() {
-                ui.colored_label(crate::theme::sys::orange(dark), "Resolve conflicts first");
-            }
-        });
+            ui.add_space(2.0);
+            ui.label(RichText::new("Commit Message").size(12.5).color(v("text-primary")));
+            egui::Frame::new()
+                .fill(v("input-bg"))
+                .stroke(egui::Stroke::new(1.0, v("input-border")))
+                .corner_radius(6.0)
+                .inner_margin(egui::Margin::symmetric(10, 8))
+                .show(ui, |ui| {
+                    egui::ScrollArea::vertical().id_salt("msg_scroll").max_height(110.0).show(ui, |ui| {
+                        ui.add(
+                            egui::TextEdit::multiline(&mut view.commit_message)
+                                .hint_text("Commit message")
+                                .font(egui::FontId::monospace(12.0))
+                                .frame(egui::Frame::NONE)
+                                .desired_rows(5)
+                                .desired_width(f32::INFINITY),
+                        );
+                    });
+                });
+            ui.horizontal(|ui| {
+                let can_commit = !busy
+                    && conflicts.is_empty()
+                    && !view.commit_message.trim().is_empty()
+                    && (!staged.is_empty() || view.amend);
+                let msg = view.commit_message.clone();
+                let label = if view.amend { "Amend Commit" } else { "Commit" };
+                if design_button(ui, "", label, BtnKind::Normal, can_commit).clicked() {
+                    actions.push(Action::Op(Op::Commit { message: msg.clone(), amend: view.amend, push_after: false }));
+                }
+                if design_button(ui, "", "Commit and Push\u{2026}", BtnKind::Primary, can_commit).clicked() {
+                    actions.push(Action::Op(Op::Commit { message: msg, amend: view.amend, push_after: true }));
+                }
+                if !conflicts.is_empty() {
+                    ui.colored_label(crate::theme::sys::orange(dark), "Resolve conflicts first");
+                }
+            });
+        }
         ui.add_space(4.0);
         let r = ui.max_rect();
         ui.painter().hline(r.x_range(), ui.cursor().top(), egui::Stroke::new(1.0, v("border")));
         ui.add_space(6.0);
 
-        // ---- toolbar: Stage All / Unstage All / Rollback + file filter
+        // ---- panel 2: Changes (toolbar + file sections)
+        let total = conflicts.len() + staged.len() + unstaged.len() + untracked.len();
+        let file_count = RichText::new(format!("{total} files")).size(12.0).color(secondary);
+        if panel_header(ui, "Changes", settings.commit_files_collapsed, file_count) {
+            settings.commit_files_collapsed = !settings.commit_files_collapsed;
+            settings.save();
+        }
+        if settings.commit_files_collapsed {
+            return;
+        }
+        let mut tree = settings.commit_files_tree;
+
+        // ---- toolbar: Stage All / Unstage All / Rollback + view toggle + file filter
         ui.horizontal(|ui| {
             if design_button(ui, "\u{f00c}", "Stage All", BtnKind::Normal, !busy).clicked() {
                 actions.push(Action::Op(Op::StageAll));
@@ -141,8 +162,23 @@ pub fn show(ui: &mut egui::Ui, view: &mut RepoView) {
                     egui::FontId::proportional(11.0),
                     muted,
                 );
+                // Right-to-left: tree first so the pair reads "flat, tree".
+                for (is_tree, glyph, hover) in [(true, "\u{f0e8}", "Tree view"), (false, "\u{f03a}", "Flat view")] {
+                    let icon = RichText::new(glyph).size(12.0).color(if tree == is_tree { v("text-primary") } else { muted });
+                    if ui
+                        .add(egui::Button::selectable(tree == is_tree, icon).corner_radius(4.0).min_size(egui::vec2(26.0, 26.0)))
+                        .on_hover_text(hover)
+                        .clicked()
+                    {
+                        tree = is_tree;
+                    }
+                }
             });
         });
+        if tree != settings.commit_files_tree {
+            settings.commit_files_tree = tree;
+            settings.save();
+        }
         ui.add_space(2.0);
 
         // ---- file sections
@@ -175,9 +211,9 @@ pub fn show(ui: &mut egui::Ui, view: &mut RepoView) {
                         }
                     });
                 }
-                section(ui, "Staged Changes", "st_staged", &keep(&staged), true, &selection, &mut actions);
-                section(ui, "Changes", "st_unstaged", &keep(&unstaged), false, &selection, &mut actions);
-                section(ui, "Unversioned Files", "st_untracked", &keep(&untracked), false, &selection, &mut actions);
+                section(ui, "Staged Changes", "st_staged", &keep(&staged), true, tree, &selection, &mut actions);
+                section(ui, "Changes", "st_unstaged", &keep(&unstaged), false, tree, &selection, &mut actions);
+                section(ui, "Unversioned Files", "st_untracked", &keep(&untracked), false, tree, &selection, &mut actions);
                 if view.status.is_empty() {
                     ui.weak("Nothing to commit, working tree clean");
                 }
@@ -201,12 +237,14 @@ pub fn show(ui: &mut egui::Ui, view: &mut RepoView) {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn section(
     ui: &mut egui::Ui,
     title: &str,
     id: &str,
     entries: &[StatusEntry],
     staged: bool,
+    tree: bool,
     selection: &Option<(bool, String)>,
     actions: &mut Vec<Action>,
 ) {
@@ -228,33 +266,143 @@ fn section(
         })
         .body(|ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
-            for e in entries {
-                let code = if staged { e.index } else { e.worktree };
-                let sel = selection.as_ref() == Some(&(staged, e.path.clone()));
-                let row = egui::Frame::new().inner_margin(egui::Margin::symmetric(8, 6)).show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.horizontal(|ui| {
-                        let mut checked = staged;
-                        let hover = if staged { "Unstage" } else { "Stage" };
-                        if ui.checkbox(&mut checked, "").on_hover_text(hover).changed() {
-                            let paths = vec![e.path.clone()];
-                            actions.push(Action::Op(if staged { Op::Unstage(paths) } else { Op::Stage(paths) }));
-                        }
-                        let r = file_label(ui, status_kind(code), &e.path, sel);
-                        let r = match &e.orig_path {
-                            Some(o) => r.on_hover_text(format!("{o} \u{2192} {}", e.path)),
-                            None => r,
-                        };
-                        if r.clicked() {
-                            actions.push(Action::Diff(e.clone(), staged));
-                        }
-                        r.context_menu(|ui| entry_menu(ui, e, staged, actions));
-                    });
-                });
-                let rr = row.response.rect;
-                ui.painter().hline(rr.x_range(), rr.bottom(), egui::Stroke::new(1.0, crate::theme::var(dark, "border")));
+            if tree {
+                let mut root = Node::default();
+                for e in entries {
+                    root.insert(e);
+                }
+                root.compact();
+                tree_rows(ui, &root, id, "", staged, selection, actions);
+            } else {
+                for e in entries {
+                    file_row(ui, e, staged, selection, true, actions);
+                }
             }
         });
+}
+
+/// One changed file: stage checkbox, status letter + name (+ dimmed dir), click → diff, context menu.
+fn file_row(ui: &mut egui::Ui, e: &StatusEntry, staged: bool, selection: &Option<(bool, String)>, show_dir: bool, actions: &mut Vec<Action>) {
+    let dark = ui.visuals().dark_mode;
+    let code = if staged { e.index } else { e.worktree };
+    let sel = selection.as_ref() == Some(&(staged, e.path.clone()));
+    let row = egui::Frame::new().inner_margin(egui::Margin::symmetric(8, 6)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.horizontal(|ui| {
+            let mut checked = staged;
+            let hover = if staged { "Unstage" } else { "Stage" };
+            if ui.checkbox(&mut checked, "").on_hover_text(hover).changed() {
+                let paths = vec![e.path.clone()];
+                actions.push(Action::Op(if staged { Op::Unstage(paths) } else { Op::Stage(paths) }));
+            }
+            let r = file_label_ex(ui, status_kind(code), &e.path, sel, show_dir);
+            let r = match &e.orig_path {
+                Some(o) => r.on_hover_text(format!("{o} \u{2192} {}", e.path)),
+                None => r,
+            };
+            if r.clicked() {
+                actions.push(Action::Diff(e.clone(), staged));
+            }
+            r.context_menu(|ui| entry_menu(ui, e, staged, actions));
+        });
+    });
+    let rr = row.response.rect;
+    ui.painter().hline(rr.x_range(), rr.bottom(), egui::Stroke::new(1.0, crate::theme::var(dark, "border")));
+}
+
+/// Directory tree of changed files; single-child directory chains are merged into one row (`a/b/c`).
+#[derive(Default)]
+struct Node<'a> {
+    dirs: BTreeMap<String, Node<'a>>,
+    files: Vec<&'a StatusEntry>,
+}
+
+impl<'a> Node<'a> {
+    fn insert(&mut self, e: &'a StatusEntry) {
+        let mut node = self;
+        let mut parts: Vec<&str> = e.path.split('/').collect();
+        parts.pop();
+        for p in parts {
+            node = node.dirs.entry(p.to_string()).or_default();
+        }
+        node.files.push(e);
+    }
+
+    fn compact(&mut self) {
+        let dirs = std::mem::take(&mut self.dirs);
+        for (mut name, mut child) in dirs {
+            while child.files.is_empty() && child.dirs.len() == 1 {
+                let (sub, grand) = child.dirs.pop_first().expect("one dir");
+                name = format!("{name}/{sub}");
+                child = grand;
+            }
+            child.compact();
+            self.dirs.insert(name, child);
+        }
+    }
+
+    fn paths(&self, out: &mut Vec<String>) {
+        for d in self.dirs.values() {
+            d.paths(out);
+        }
+        out.extend(self.files.iter().map(|e| e.path.clone()));
+    }
+}
+
+fn tree_rows(
+    ui: &mut egui::Ui,
+    node: &Node,
+    id: &str,
+    prefix: &str,
+    staged: bool,
+    selection: &Option<(bool, String)>,
+    actions: &mut Vec<Action>,
+) {
+    let dark = ui.visuals().dark_mode;
+    for (name, child) in &node.dirs {
+        let full = if prefix.is_empty() { name.clone() } else { format!("{prefix}/{name}") };
+        let mut paths = Vec::new();
+        child.paths(&mut paths);
+        let state = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), ui.make_persistent_id((id, &full)), true);
+        state
+            .show_header(ui, |ui| {
+                let mut checked = staged;
+                let hover = if staged { "Unstage all in folder" } else { "Stage all in folder" };
+                if ui.checkbox(&mut checked, "").on_hover_text(hover).changed() {
+                    actions.push(Action::Op(if staged { Op::Unstage(paths.clone()) } else { Op::Stage(paths.clone()) }));
+                }
+                let muted = crate::theme::var(dark, "text-muted");
+                ui.label(RichText::new("\u{f07b}").size(11.0).color(muted));
+                ui.label(RichText::new(name).color(crate::theme::var(dark, "text-primary")));
+                ui.label(RichText::new(paths.len().to_string()).size(11.0).color(muted));
+            })
+            .body(|ui| tree_rows(ui, child, id, &full, staged, selection, actions));
+    }
+    for e in &node.files {
+        file_row(ui, e, staged, selection, false, actions);
+    }
+}
+
+/// Collapsible panel title row: chevron + title on the left, `right` text on the right. Returns true when clicked.
+fn panel_header(ui: &mut egui::Ui, title: &str, collapsed: bool, right: RichText) -> bool {
+    let dark = ui.visuals().dark_mode;
+    let mut clicked = false;
+    ui.horizontal(|ui| {
+        let chevron = if collapsed { "\u{25b6}" } else { "\u{25bc}" };
+        let mut job = egui::text::LayoutJob::default();
+        let fmt = |size: f32, color| {
+            let mut f = egui::TextFormat::simple(egui::FontId::proportional(size), color);
+            f.valign = egui::Align::Center;
+            f
+        };
+        job.append(&format!("{chevron}  "), 0.0, fmt(9.0, ui.visuals().weak_text_color()));
+        job.append(title, 0.0, fmt(13.0, crate::theme::var(dark, "text-primary")));
+        clicked = ui.add(egui::Button::new(job).frame(false)).clicked();
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.label(right);
+        });
+    });
+    clicked
 }
 
 #[derive(Clone, Copy, PartialEq)]

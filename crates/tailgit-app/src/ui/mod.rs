@@ -118,8 +118,14 @@ pub fn split_path(path: &str) -> (&str, &str) {
 
 /// A file row: colored status letter, file name, dimmed directory.
 pub fn file_label(ui: &mut egui::Ui, kind: ChangeKind, path: &str, selected: bool) -> egui::Response {
+    file_label_ex(ui, kind, path, selected, true)
+}
+
+/// Like [`file_label`]; `show_dir: false` leaves out the dimmed directory (tree views).
+pub fn file_label_ex(ui: &mut egui::Ui, kind: ChangeKind, path: &str, selected: bool, show_dir: bool) -> egui::Response {
     let dark = ui.visuals().dark_mode;
     let (name, dir) = split_path(path);
+    let dir = if show_dir { dir } else { "" };
     let mut job = egui::text::LayoutJob::default();
     let font = egui::TextStyle::Body.resolve(ui.style());
     job.append(

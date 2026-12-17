@@ -2,35 +2,37 @@
 
 use eframe::egui::{self, Align2, FontId, Pos2, Rect, Sense, Stroke, Vec2};
 
-use super::columns::{col_layout, col_order, log_columns, set_log_columns, col_visibility, label_prefs, ColWidths, COL_NAMES};
+use super::columns::{col_layout, col_name, col_order, log_columns, set_log_columns, col_visibility, label_prefs, ColWidths};
 use super::{MIN_COL_W, MIN_SUBJECT_W};
-use crate::settings::LabelPosition;
+use crate::settings::{LabelPrefs, LOG_COLS};
 
 const HEADER_H: f32 = 28.0;
 
 /// Final column layout for the rows, after any reorder / resize this frame.
 pub(super) struct Columns {
-    pub order: [usize; 5],
+    pub order: [usize; LOG_COLS],
     /// Fixed widths per column id (0 for Subject and hidden columns).
-    pub fixed: [f32; 5],
-    pub visible: [bool; 5],
+    pub fixed: [f32; LOG_COLS],
+    pub visible: [bool; LOG_COLS],
 }
 
 pub(super) fn header(ui: &mut egui::Ui) -> Columns {
     let (hrect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), HEADER_H), Sense::hover());
-    let label_col = label_prefs(ui.ctx()).0 == LabelPosition::Column;
+    let prefs = label_prefs(ui.ctx());
+    let uses = |k: usize| prefs.branch_col() == Some(k) || prefs.tag_col() == Some(k);
+    let (branch_col, tag_col) = (uses(1), uses(5));
     let mut cols = load_widths(ui);
-    let max_meta = (hrect.width() - MIN_SUBJECT_W - cols.with_branches(label_col)).max(MIN_COL_W * 3.0);
+    let max_meta = (hrect.width() - MIN_SUBJECT_W - cols.refs(branch_col, tag_col)).max(MIN_COL_W * 3.0);
     shrink_to_fit(&mut cols, max_meta);
 
     let vis = col_visibility(ui.ctx());
-    let visible = [true, label_col, vis[0], vis[1], vis[2]];
+    let visible = [true, branch_col, vis[0], vis[1], vis[2], tag_col];
     let fixed_of = |c: &ColWidths| {
         let on = |k: usize, w: f32| if visible[k] { w } else { 0.0 };
-        [0.0, on(1, c.branches), on(2, c.author), on(3, c.hash), on(4, c.date)]
+        [0.0, on(1, c.branches), on(2, c.author), on(3, c.hash), on(4, c.date), on(5, c.tags)]
     };
 
-    let order = reorder_cells(ui, hrect, col_order(ui.ctx()), fixed_of(&cols), visible);
+    let order = reorder_cells(ui, hrect, col_order(ui.ctx()), fixed_of(&cols), visible, &prefs);
     let mut state = log_columns(ui.ctx());
     state.order = order;
     set_log_columns(ui.ctx(), state);
@@ -41,19 +43,20 @@ pub(super) fn header(ui: &mut egui::Ui) -> Columns {
 
     let new_cols = resize_handles(ui, hrect, order, fixed_of(&cols), visible, cols);
     cols.branches = new_cols.branches;
+    cols.tags = new_cols.tags;
     if new_cols.meta() <= max_meta || new_cols.meta() < cols.meta() {
         cols = new_cols;
     }
     let mut state = log_columns(ui.ctx());
-    state.widths = [cols.branches, cols.author, cols.hash, cols.date];
+    state.widths = [cols.branches, cols.author, cols.hash, cols.date, cols.tags];
     set_log_columns(ui.ctx(), state);
 
     Columns { order, fixed: fixed_of(&cols), visible }
 }
 
 fn load_widths(ui: &egui::Ui) -> ColWidths {
-    let [branches, author, hash, date] = log_columns(ui.ctx()).widths;
-    ColWidths { branches, author, hash, date }
+    let [branches, author, hash, date, tags] = log_columns(ui.ctx()).widths;
+    ColWidths { branches, author, hash, date, tags }
 }
 
 /// Keep the subject usable when the window shrinks.
@@ -70,12 +73,19 @@ fn shrink_to_fit(cols: &mut ColWidths, max_meta: f32) {
 }
 
 /// Paints header titles; dragging one reorders the columns. Returns the new order.
-fn reorder_cells(ui: &egui::Ui, hrect: Rect, mut order: [usize; 5], fixed: [f32; 5], visible: [bool; 5]) -> [usize; 5] {
+fn reorder_cells(
+    ui: &egui::Ui,
+    hrect: Rect,
+    mut order: [usize; LOG_COLS],
+    fixed: [f32; LOG_COLS],
+    visible: [bool; LOG_COLS],
+    prefs: &LabelPrefs,
+) -> [usize; LOG_COLS] {
     let (left, w) = col_layout(order, fixed, hrect.width());
     let hp = ui.painter_at(hrect);
     let weak = crate::theme::var(ui.visuals().dark_mode, "text-muted");
     let font = FontId::proportional(11.5);
-    for k in (0..5).filter(|&k| visible[k]) {
+    for k in (0..LOG_COLS).filter(|&k| visible[k]) {
         let x = hrect.left() + left[k];
         let cell = Rect::from_min_max(Pos2::new(x, hrect.top()), Pos2::new(x + w[k], hrect.bottom()));
         let r = ui.interact(cell, ui.scope_id().with(("log_col_move", k)), Sense::drag());
@@ -99,30 +109,30 @@ fn reorder_cells(ui: &egui::Ui, hrect: Rect, mut order: [usize; 5], fixed: [f32;
                 keyed.sort_by(|a, b| a.0.total_cmp(&b.0));
                 let mut new_order: Vec<usize> = keyed.into_iter().map(|(_, j)| j).collect();
                 new_order.extend(order.iter().copied().filter(|&j| !visible[j]));
-                order = [new_order[0], new_order[1], new_order[2], new_order[3], new_order[4]];
+                order = new_order.try_into().unwrap_or(order);
             }
         }
         let tx = x + if order[0] == k { 8.0 } else { 0.0 };
         ui.painter_at(Rect::from_min_max(Pos2::new(x, hrect.top()), Pos2::new(x + w[k] - 4.0, hrect.bottom())))
-            .text(Pos2::new(tx, hrect.center().y), Align2::LEFT_CENTER, COL_NAMES[k], font.clone(), weak);
+            .text(Pos2::new(tx, hrect.center().y), Align2::LEFT_CENTER, col_name(k, prefs), font.clone(), weak);
     }
     order
 }
 
-/// Resize handles for Branches / Author / Hash / Date. A column right of Subject is resized from its
+/// Resize handles for Branches / Author / Hash / Date / Tags. A column right of Subject is resized from its
 /// left edge (drag left to widen); one left of Subject from its right edge (drag right).
 fn resize_handles(
     ui: &egui::Ui,
     hrect: Rect,
-    order: [usize; 5],
-    fixed: [f32; 5],
-    visible: [bool; 5],
+    order: [usize; LOG_COLS],
+    fixed: [f32; LOG_COLS],
+    visible: [bool; LOG_COLS],
     mut cols: ColWidths,
 ) -> ColWidths {
     let (left, w) = col_layout(order, fixed, hrect.width());
     let hp = ui.painter_at(hrect);
     let pos_of = |k: usize| order.iter().position(|&j| j == k).unwrap_or(0);
-    for k in (1..5).filter(|&k| visible[k]) {
+    for k in (1..LOG_COLS).filter(|&k| visible[k]) {
         let right_of_subject = pos_of(k) > pos_of(0);
         let x = hrect.left() + left[k];
         let line_x = if right_of_subject { x - 4.0 } else { x + w[k] - 2.0 };
@@ -146,7 +156,8 @@ fn resize_handles(
                 1 => &mut cols.branches,
                 2 => &mut cols.author,
                 3 => &mut cols.hash,
-                _ => &mut cols.date,
+                4 => &mut cols.date,
+                _ => &mut cols.tags,
             };
             let dx = r.drag_delta().x;
             *width = (*width + if right_of_subject { -dx } else { dx }).max(MIN_COL_W);

@@ -10,10 +10,10 @@ use super::header::{header, Columns};
 use super::menus::{multi_menu, row_menu};
 use crate::ops::Op;
 use crate::ui::dialogs::{self, Dialog};
-use super::paint::{paint_graph, paint_pills, paint_subject_and_labels, paint_unpushed};
+use super::paint::{label_groups, label_lines, paint_graph, paint_pills, paint_subject_and_labels, paint_unpushed, split_labels};
 use super::{RowAction, LABEL_LINE_H, ROW_H};
 use crate::repo::RepoView;
-use crate::settings::LabelPosition;
+use crate::settings::LabelPrefs;
 use crate::ui::{format_time, paint_avatar};
 
 pub fn table(ui: &mut egui::Ui, view: &mut RepoView) {
@@ -41,17 +41,13 @@ pub fn table(ui: &mut egui::Ui, view: &mut RepoView) {
 
     let columns = header(ui);
 
-    let (label_pos, _) = label_prefs(ui.ctx());
-    let two_line = matches!(label_pos, LabelPosition::Top | LabelPosition::Bottom);
-    let labels_of = |hash: &String| {
-        if label_pos == LabelPosition::Hidden {
-            None
-        } else {
-            data.labels.get(hash).filter(|l| !l.is_empty())
-        }
-    };
-    // Rows with ref labels get a second line for the pills, so heights vary.
-    let offsets = row_offsets(&data.commits, |c| two_line && labels_of(&c.hash).is_some());
+    let label_prefs = label_prefs(ui.ctx());
+    let labels_of = |hash: &String| data.labels.get(hash).filter(|l| !l.is_empty());
+    // Rows with ref labels above / below the subject get extra lines for the pills, so heights vary.
+    let offsets = row_offsets(&data.commits, |c| {
+        let lines = labels_of(&c.hash).map_or((false, false), |l| label_lines(&label_groups(l, label_prefs)));
+        ROW_H + LABEL_LINE_H * (lines.0 as u8 + lines.1 as u8) as f32
+    });
     let total_h = offsets[n];
 
     let mut scroll = egui::ScrollArea::vertical().id_salt("log_scroll").auto_shrink([false, false]);
@@ -87,7 +83,7 @@ pub fn table(ui: &mut egui::Ui, view: &mut RepoView) {
         repo_state: view.state,
         sel_commits: view.selected_rows().iter().map(|&r| &data.commits[r]).collect(),
         columns,
-        label_pos,
+        label_prefs,
         dark: ui.visuals().dark_mode,
         unpushed: &data.unpushed,
         upstream: data.refs.current_branch().and_then(|b| b.upstream.clone()),
@@ -195,7 +191,7 @@ struct RowCtx<'a> {
     /// Commits the context menu acts on when more than one is selected.
     sel_commits: Vec<&'a Commit>,
     columns: Columns,
-    label_pos: LabelPosition,
+    label_prefs: LabelPrefs,
     dark: bool,
     /// Commits not yet on the current branch's upstream.
     unpushed: &'a std::collections::HashSet<String>,
@@ -203,12 +199,12 @@ struct RowCtx<'a> {
 }
 
 /// Top offset of every row plus the total height as the last entry.
-fn row_offsets(commits: &[Commit], tall: impl Fn(&Commit) -> bool) -> Vec<f32> {
+fn row_offsets(commits: &[Commit], height: impl Fn(&Commit) -> f32) -> Vec<f32> {
     let mut offsets = Vec::with_capacity(commits.len() + 1);
     let mut acc = 0.0f32;
     for c in commits {
         offsets.push(acc);
-        acc += if tall(c) { ROW_H + LABEL_LINE_H } else { ROW_H };
+        acc += height(c);
     }
     offsets.push(acc);
     offsets
@@ -263,7 +259,11 @@ struct RowData<'a> {
 fn row(ui: &mut egui::Ui, ctx: &RowCtx, r: &RowData, actions: &mut Vec<RowAction>) {
     let resp = ui.interact(r.rect, ui.scope_id().with(("log_row", r.i)), Sense::click());
     paint_background(ui, ctx, r, resp.hovered());
-    paint_cells(ui, ctx, r);
+    if let Some(icon) = paint_cells(ui, ctx, r) {
+        // Icon-only tags: the names show on hover (hover-only, so row clicks still pass through).
+        let names: Vec<&str> = split_labels(r.labels).1.iter().map(|l| l.name.as_str()).collect();
+        ui.interact(icon, ui.scope_id().with(("log_tag_icon", r.i)), Sense::hover()).on_hover_text(names.join("\n"));
+    }
     handle_interaction(ui, ctx, r, resp, actions);
 }
 
@@ -280,14 +280,15 @@ fn paint_background(ui: &egui::Ui, ctx: &RowCtx, r: &RowData, hovered: bool) {
     }
 }
 
-/// Paints the graph, subject, labels and metadata cells.
-fn paint_cells(ui: &egui::Ui, ctx: &RowCtx, r: &RowData) {
-    let (c, rect, labels) = (r.c, r.rect, r.labels);
-    let (dark, label_pos) = (ctx.dark, ctx.label_pos);
-    let label_style = label_prefs(ui.ctx()).1;
+/// Paints the graph, subject, labels and metadata cells; returns the rect of a tag icon, if any.
+fn paint_cells(ui: &egui::Ui, ctx: &RowCtx, r: &RowData) -> Option<Rect> {
+    let (c, rect) = (r.c, r.rect);
+    let (dark, prefs) = (ctx.dark, ctx.label_prefs);
+    let groups = label_groups(r.labels, prefs);
     let painter = ui.painter_at(rect);
     let row_h = rect.height();
-    let cy = rect.top() + if label_pos == LabelPosition::Top { row_h - ROW_H } else { 0.0 } + ROW_H / 2.0;
+    let top_line = label_lines(&groups).0;
+    let cy = rect.top() + if top_line { LABEL_LINE_H } else { 0.0 } + ROW_H / 2.0;
     let is_merge = c.parents.len() > 1;
     let weak_color = ui.visuals().weak_text_color();
     let text_color = if is_merge && !r.is_sel { weak_color } else { ui.visuals().text_color() };
@@ -311,14 +312,22 @@ fn paint_cells(ui: &egui::Ui, ctx: &RowCtx, r: &RowData) {
         Pos2::new(subject_left, rect.top()),
         Pos2::new((sc.right() - 8.0).max(subject_left), rect.bottom()),
     );
-    paint_subject_and_labels(
+    let mut icon = paint_subject_and_labels(
         &ui.painter_at(subject_rect), subject_rect.left() + 2.0, rect.top(), cy, &c.subject, text_color, !is_merge,
-        labels, label_pos, label_style, dark,
+        &groups, dark,
     );
-    if vis[1] && !labels.is_empty() {
-        let mut col = cell(1);
+    // Branches / Tags columns (both groups share column 1 as "Refs").
+    let cols = [prefs.branch_col(), prefs.tag_col()];
+    for k in [1, 5].into_iter().filter(|&k| vis[k]) {
+        let mut col = cell(k);
         col.max.x -= 4.0;
-        paint_pills(&ui.painter_at(col), col.left(), cy, labels, label_style, dark, text_color, weak_color);
+        let cp = ui.painter_at(col);
+        let mut x = col.left();
+        for (g, _) in groups.iter().zip(cols).filter(|(_, at)| *at == Some(k)) {
+            let (end, r) = paint_pills(&cp, x, cy, g.labels, g.style, dark, text_color, weak_color);
+            x = end;
+            icon = icon.or(r);
+        }
     }
     if vis[2] {
         let ac = cell(2);
@@ -333,6 +342,7 @@ fn paint_cells(ui: &egui::Ui, ctx: &RowCtx, r: &RowData) {
     };
     text_cell(3, &c.hash[..c.hash.len().min(7)], FontId::monospace(12.5));
     text_cell(4, &format_time(c.commit_time), FontId::proportional(13.0));
+    icon
 }
 
 /// Click selection, hover tooltip and the context menu.

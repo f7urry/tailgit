@@ -65,12 +65,21 @@ pub struct Settings {
     /// Sort commits topologically instead of by date.
     #[serde(default)]
     pub sort_topo: bool,
-    /// Where branch / tag labels are drawn in the commit log.
+    /// Where branch labels are drawn in the commit log.
     #[serde(default)]
     pub label_position: LabelPosition,
-    /// How branch / tag labels look.
+    /// How branch labels look.
     #[serde(default)]
     pub label_style: LabelStyle,
+    /// Where tag labels are drawn in the commit log.
+    #[serde(default)]
+    pub tag_position: LabelPosition,
+    /// How tag labels look.
+    #[serde(default)]
+    pub tag_style: TagStyle,
+    /// When branches and tags both use a column: one column each, or a shared "Refs" column.
+    #[serde(default)]
+    pub ref_columns: RefColumns,
     /// Clicking a branch in the sidebar opens its history in a split panel
     /// next to the current checkout (instead of filtering the log).
     #[serde(default)]
@@ -90,6 +99,15 @@ pub struct Settings {
     /// Sidebar Stashes section collapsed.
     #[serde(default)]
     pub stashes_collapsed: bool,
+    /// Commit tab: "Commit" (message) panel collapsed.
+    #[serde(default)]
+    pub commit_msg_collapsed: bool,
+    /// Commit tab: "Changes" (files) panel collapsed.
+    #[serde(default)]
+    pub commit_files_collapsed: bool,
+    /// Commit tab: show changed files as a directory tree instead of a flat list.
+    #[serde(default)]
+    pub commit_files_tree: bool,
     /// Go to file (Cmd+P) palette size, kept after the user resizes it.
     #[serde(default = "default_quick_open_size")]
     pub quick_open_size: [f32; 2],
@@ -106,31 +124,64 @@ pub struct SavedFilters {
     pub no_merges: bool,
 }
 
-/// Commit log columns: ids are 0 Subject, 1 Branches, 2 Author, 3 Hash, 4 Date.
+/// Number of commit log columns.
+pub const LOG_COLS: usize = 6;
+
+/// Commit log columns: ids are 0 Subject, 1 Branches, 2 Author, 3 Hash, 4 Date, 5 Tags.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(from = "LogColumnsRaw")]
 pub struct LogColumns {
-    /// Left-to-right order of the five columns.
-    pub order: [usize; 5],
-    /// Widths of Branches, Author, Hash and Date.
-    pub widths: [f32; 4],
+    /// Left-to-right order of all columns.
+    pub order: [usize; LOG_COLS],
+    /// Widths of Branches, Author, Hash, Date and Tags.
+    pub widths: [f32; LOG_COLS - 1],
     /// Whether Author, Hash and Date are shown.
     pub visible: [bool; 3],
 }
 
+const DEFAULT_COL_WIDTHS: [f32; LOG_COLS - 1] = [230.0, 180.0, 84.0, 170.0, 150.0];
+
 impl Default for LogColumns {
     fn default() -> Self {
-        LogColumns { order: [0, 1, 2, 3, 4], widths: [230.0, 180.0, 84.0, 170.0], visible: [true; 3] }
+        LogColumns { order: [0, 1, 2, 3, 4, 5], widths: DEFAULT_COL_WIDTHS, visible: [true; 3] }
+    }
+}
+
+/// Saved form of [`LogColumns`]; older settings have fewer columns, so lengths may vary.
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct LogColumnsRaw {
+    order: Vec<usize>,
+    widths: Vec<f32>,
+    visible: Option<[bool; 3]>,
+}
+
+impl From<LogColumnsRaw> for LogColumns {
+    fn from(raw: LogColumnsRaw) -> Self {
+        // Keep valid ids in their saved order, then append the missing ones.
+        let mut seen = [false; LOG_COLS];
+        let mut order: Vec<usize> =
+            raw.order.into_iter().filter(|&k| k < LOG_COLS && !std::mem::replace(&mut seen[k], true)).collect();
+        order.extend((0..LOG_COLS).filter(|&k| !seen[k]));
+        let mut widths = DEFAULT_COL_WIDTHS;
+        for (w, saved) in widths.iter_mut().zip(raw.widths) {
+            *w = saved;
+        }
+        LogColumns {
+            order: order.try_into().unwrap_or([0, 1, 2, 3, 4, 5]),
+            widths,
+            visible: raw.visible.unwrap_or([true; 3]),
+        }
     }
 }
 
 impl LogColumns {
     /// Falls back to defaults for anything that is not a valid saved layout.
     pub fn sanitized(mut self) -> Self {
-        let mut seen = [false; 5];
-        let ok = self.order.iter().all(|&k| k < 5 && !std::mem::replace(&mut seen[k], true));
+        let mut seen = [false; LOG_COLS];
+        let ok = self.order.iter().all(|&k| k < LOG_COLS && !std::mem::replace(&mut seen[k], true));
         if !ok {
-            self.order = [0, 1, 2, 3, 4];
+            self.order = [0, 1, 2, 3, 4, 5];
         }
         for w in &mut self.widths {
             *w = if w.is_finite() { w.clamp(48.0, 800.0) } else { 150.0 };
@@ -203,6 +254,73 @@ impl LabelStyle {
         (LabelStyle::Accent, "Accent color"),
         (LabelStyle::Border, "Only border, no background"),
     ];
+}
+
+/// Look of tag labels: the branch pill styles plus a compact icon.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TagStyle {
+    #[default]
+    Colorful,
+    Accent,
+    Border,
+    /// One tag icon per commit; the names show on hover.
+    Icon,
+}
+
+impl TagStyle {
+    pub const ALL: [(TagStyle, &'static str); 4] = [
+        (TagStyle::Colorful, "Colorful"),
+        (TagStyle::Accent, "Accent color"),
+        (TagStyle::Border, "Only border, no background"),
+        (TagStyle::Icon, "Icon only (name on hover)"),
+    ];
+}
+
+/// Where branch and tag labels go when both are in a separate column.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RefColumns {
+    /// A "Branches" column and a "Tags" column.
+    #[default]
+    Separate,
+    /// One "Refs" column with branches, then tags.
+    Shared,
+}
+
+/// Branch and tag label preferences, as the commit log reads them.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct LabelPrefs {
+    pub branch_pos: LabelPosition,
+    pub branch_style: LabelStyle,
+    pub tag_pos: LabelPosition,
+    pub tag_style: TagStyle,
+    pub ref_columns: RefColumns,
+}
+
+impl LabelPrefs {
+    pub fn of(s: &Settings) -> Self {
+        LabelPrefs {
+            branch_pos: s.label_position,
+            branch_style: s.label_style,
+            tag_pos: s.tag_position,
+            tag_style: s.tag_style,
+            ref_columns: s.ref_columns,
+        }
+    }
+
+    /// Log column id that holds the branch pills, if any.
+    pub fn branch_col(&self) -> Option<usize> {
+        (self.branch_pos == LabelPosition::Column).then_some(1)
+    }
+
+    /// Log column id that holds the tag pills: the Branches column when shared, else the Tags column.
+    pub fn tag_col(&self) -> Option<usize> {
+        (self.tag_pos == LabelPosition::Column).then(|| if self.shares_column() { 1 } else { 5 })
+    }
+
+    /// Branches and tags are drawn together in one "Refs" column.
+    pub fn shares_column(&self) -> bool {
+        self.ref_columns == RefColumns::Shared && self.branch_pos == LabelPosition::Column && self.tag_pos == LabelPosition::Column
+    }
 }
 
 impl Default for Settings {
@@ -288,5 +406,34 @@ impl Settings {
             set.insert(name.to_string());
         }
         self.save();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn old_five_column_layout_loads_and_gains_tags_column() {
+        let s: Settings = serde_json::from_str(
+            r#"{"sort_topo": true, "log_columns": {"order": [2, 0, 1, 3, 4], "widths": [200.0, 100.0, 90.0, 160.0], "visible": [true, false, true]}}"#,
+        )
+        .unwrap();
+        assert!(s.sort_topo, "other settings survive");
+        assert_eq!(s.log_columns.order, [2, 0, 1, 3, 4, 5]);
+        assert_eq!(s.log_columns.widths, [200.0, 100.0, 90.0, 160.0, 150.0]);
+        assert_eq!(s.log_columns.visible, [true, false, true]);
+        assert_eq!(s.tag_position, LabelPosition::Bottom);
+        assert_eq!(s.tag_style, TagStyle::Colorful);
+    }
+
+    #[test]
+    fn tags_share_column_only_when_both_in_columns() {
+        let mut p = LabelPrefs { tag_pos: LabelPosition::Column, ref_columns: RefColumns::Shared, ..Default::default() };
+        assert_eq!(p.tag_col(), Some(5));
+        p.branch_pos = LabelPosition::Column;
+        assert_eq!((p.branch_col(), p.tag_col()), (Some(1), Some(1)));
+        p.ref_columns = RefColumns::Separate;
+        assert_eq!(p.tag_col(), Some(5));
     }
 }

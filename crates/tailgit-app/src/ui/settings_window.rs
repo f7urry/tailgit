@@ -2,21 +2,19 @@
 
 use eframe::egui::{self, RichText};
 
-use crate::settings::{Appearance, LabelPosition, LabelStyle, Settings, SplitOrientation};
+use crate::settings::{Appearance, LabelPosition, LabelPrefs, LabelStyle, RefColumns, Settings, SplitOrientation, TagStyle};
 
 /// Egui temp-data keys read by the diff view.
 pub const DIFF_FONT_SIZE: &str = "diff_font_size";
 pub const DIFF_MARKS: &str = "diff_marks";
-pub const LABEL_POSITION: &str = "label_position";
-pub const LABEL_STYLE: &str = "label_style";
+pub const LABEL_PREFS: &str = "label_prefs";
 
 /// Pushes diff preferences to where the renderers read them.
 pub fn publish(ctx: &egui::Context, s: &Settings) {
     ctx.data_mut(|d| {
         d.insert_temp(egui::Id::NULL.with(DIFF_FONT_SIZE), s.diff_font_size);
         d.insert_temp(egui::Id::NULL.with(DIFF_MARKS), s.diff_marks);
-        d.insert_temp(egui::Id::NULL.with(LABEL_POSITION), s.label_position);
-        d.insert_temp(egui::Id::NULL.with(LABEL_STYLE), s.label_style);
+        d.insert_temp(egui::Id::NULL.with(LABEL_PREFS), LabelPrefs::of(s));
     });
 }
 
@@ -32,7 +30,7 @@ enum Tab {
 const TABS: [(Tab, &str, &str, &str); 3] = [
     (Tab::Appearance, "\u{f53f}", "purple", "Appearance"),
     (Tab::History, "\u{f017}", "emerald", "History & Graph"),
-    (Tab::Other, "\u{f15c}", "orange", "Diff, General & Merge"),
+    (Tab::Other, "\u{f15c}", "orange", "Diff & Merge"),
 ];
 
 /// Height shared by every button, combo box and stepper in the window.
@@ -317,7 +315,7 @@ fn appearance_card(ui: &mut egui::Ui, s: &mut Settings, min_h: f32) -> f32 {
 }
 
 fn typography_card(ui: &mut egui::Ui, s: &mut Settings, min_h: f32) -> f32 {
-    card(ui, "Typography & Text Rendering", "UI & Diff", min_h, |ui| {
+    card(ui, "Typography & Text Rendering", "Interface", min_h, |ui| {
         let total = ui.available_width();
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = 12.0;
@@ -371,17 +369,19 @@ fn typography_card(ui: &mut egui::Ui, s: &mut Settings, min_h: f32) -> f32 {
                     .on_hover_text("Smoother letter spacing, but text looks slightly blurrier.");
             },
         );
-        hairline(ui);
-        ui.horizontal(|ui| {
-            ui.label(RichText::new("Diff View:").strong().size(12.0).color(v(ui, "text-secondary")));
-            stepper(ui, &mut s.diff_font_size, 9.0..=24.0, false);
-        });
+    })
+}
+
+fn diff_card(ui: &mut egui::Ui, s: &mut Settings) {
+    card(ui, "Diff View", "Font & layout", 0.0, |ui| {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 16.0;
+            ui.label(RichText::new("Font size:").strong().size(12.0).color(v(ui, "text-secondary")));
+            stepper(ui, &mut s.diff_font_size, 9.0..=24.0, false);
             check(ui, &mut s.diff_marks, "Show -+ marks");
             check(ui, &mut s.side_by_side, "Side-by-side");
         });
-    })
+    });
 }
 
 fn history_card(ui: &mut egui::Ui, s: &mut Settings) {
@@ -408,7 +408,7 @@ fn history_card(ui: &mut egui::Ui, s: &mut Settings) {
                                 ui.selectable_value(&mut s.label_position, v, name);
                             }
                         });
-                    caption(&mut cc[1], "Label style");
+                    caption(&mut cc[1], "Branch style");
                     combo_full("label_style", LabelStyle::ALL.iter().find(|(v, _)| *v == s.label_style).map_or("", |(_, n)| *n), w / 2.0 - 10.0)
                         .show_ui(&mut cc[1], |ui| {
                             for (v, name) in LabelStyle::ALL {
@@ -416,6 +416,34 @@ fn history_card(ui: &mut egui::Ui, s: &mut Settings) {
                             }
                         });
                 });
+                ui.columns(2, |cc| {
+                    cc[0].spacing_mut().item_spacing.y = 4.0;
+                    cc[1].spacing_mut().item_spacing.y = 4.0;
+                    caption(&mut cc[0], "Tag labels");
+                    combo_full("tag_position", LabelPosition::ALL.iter().find(|(v, _)| *v == s.tag_position).map_or("", |(_, n)| *n), w / 2.0 - 10.0)
+                        .show_ui(&mut cc[0], |ui| {
+                            for (v, name) in LabelPosition::ALL {
+                                ui.selectable_value(&mut s.tag_position, v, name);
+                            }
+                        });
+                    caption(&mut cc[1], "Tag style");
+                    combo_full("tag_style", TagStyle::ALL.iter().find(|(v, _)| *v == s.tag_style).map_or("", |(_, n)| *n), w / 2.0 - 10.0)
+                        .show_ui(&mut cc[1], |ui| {
+                            for (v, name) in TagStyle::ALL {
+                                ui.selectable_value(&mut s.tag_style, v, name);
+                            }
+                        });
+                });
+                if s.label_position == LabelPosition::Column && s.tag_position == LabelPosition::Column {
+                    ui.horizontal(|ui| {
+                        row_label(ui, "Ref columns");
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.horizontal(|ui| {
+                                segmented(ui, &mut s.ref_columns, &[(RefColumns::Shared, "Share column as Refs"), (RefColumns::Separate, "Separate columns")])
+                            });
+                        });
+                    });
+                }
                 ui.horizontal(|ui| {
                     check(ui, &mut s.branch_click_split, "Open split panel on branch click")
                         .on_hover_text("Clicking a branch in the sidebar shows its history next to the current checkout.");
@@ -447,7 +475,7 @@ fn history_card(ui: &mut egui::Ui, s: &mut Settings) {
                     .shadow(egui::Shadow { offset: [0, 1], blur: 2, spread: 0, color: egui::Color32::from_black_alpha(8) })
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
-                        super::log_table::label_preview(ui, s.label_position, s.label_style);
+                        super::log_table::label_preview(ui, LabelPrefs::of(s));
                     });
             });
         });
@@ -533,6 +561,9 @@ fn reset_defaults(s: &mut Settings) {
     s.sort_topo = d.sort_topo;
     s.label_position = d.label_position;
     s.label_style = d.label_style;
+    s.tag_position = d.tag_position;
+    s.tag_style = d.tag_style;
+    s.ref_columns = d.ref_columns;
     s.branch_click_split = d.branch_click_split;
     s.split_orientation = d.split_orientation;
     s.recent_limit = d.recent_limit;
@@ -549,6 +580,7 @@ fn snapshot(s: &Settings) -> impl PartialEq {
         (s.diff_font_size, s.diff_marks, s.sort_topo, s.side_by_side, s.recent_limit),
         (s.merge_auto_apply, s.label_position, s.label_style, s.branch_click_split, s.split_orientation),
         (s.pull_merge, s.pull_rebase, s.pull_ff),
+        (s.tag_position, s.tag_style, s.ref_columns),
     )
 }
 
@@ -562,7 +594,7 @@ pub fn show(ctx: &egui::Context, open: &mut bool, s: &mut Settings) -> bool {
         let width = (ctx.content_rect().width() - 80.0).clamp(560.0, 840.0);
         ui.set_width(width);
         ui.spacing_mut().item_spacing.y = 0.0;
-        // Header (title, layout badge, close) and the horizontal category tabs on the toolbar tint.
+        // Header (title, close) and the horizontal category tabs on the toolbar tint.
         let head = egui::Frame::new()
             .fill(v(ui, "toolbar-bg"))
             .corner_radius(egui::CornerRadius { nw: 16, ne: 16, sw: 0, se: 0 })
@@ -573,10 +605,6 @@ pub fn show(ctx: &egui::Context, open: &mut bool, s: &mut Settings) -> bool {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 10.0;
                     ui.label(RichText::new("Settings").strong().size(14.0).color(v(ui, "text-primary")));
-                    let o = if s.split_orientation == SplitOrientation::Horizontal { "Horizontal Layout" } else { "Vertical Layout" };
-                    egui::Frame::new().fill(v(ui, "seg-track-bg")).corner_radius(egui::CornerRadius::same(255)).inner_margin(egui::Margin::symmetric(8, 2)).show(ui, |ui| {
-                        ui.label(RichText::new(o).size(11.5).color(v(ui, "text-secondary")));
-                    });
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let close = egui::Button::new(RichText::new("\u{2715}").size(13.0).color(v(ui, "text-secondary")))
                             .frame_when_inactive(false)
@@ -635,7 +663,7 @@ pub fn show(ctx: &egui::Context, open: &mut bool, s: &mut Settings) -> bool {
                 ui.set_width(ui.available_width());
                 ui.spacing_mut().item_spacing.y = 16.0;
                 ui.spacing_mut().interact_size.y = CONTROL_H;
-                if matches!(tab, Tab::Appearance | Tab::Other) {
+                if matches!(tab, Tab::Appearance) {
                     let min_h = row_height(ui);
                     let mut tallest = 0.0_f32;
                     ui.columns(2, |c| {
@@ -654,6 +682,7 @@ pub fn show(ctx: &egui::Context, open: &mut bool, s: &mut Settings) -> bool {
                     history_card(ui, s);
                 }
                 if matches!(tab, Tab::Other) {
+                    diff_card(ui, s);
                     pull_card(ui, s);
                     general_card(ui, s);
                 }

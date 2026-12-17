@@ -115,22 +115,22 @@ pub(super) fn tab_panels(
             }
         }
         Tab::Commit | Tab::Stash => {
-            let list = |ui: &mut egui::Ui, view: &mut RepoView| {
+            let list = |ui: &mut egui::Ui, view: &mut RepoView, settings: &mut Settings| {
                 if view.tab == Tab::Commit {
-                    ui::commit_panel::show(ui, view)
+                    ui::commit_panel::show(ui, view, settings)
                 } else {
                     ui::stash_panel::show(ui, view)
                 }
             };
             if lay == PaneLayout::Center {
-                egui::CentralPanel::default().frame(isl((6, 6, 0, 3))).show(ui, |ui| list(ui, view));
+                egui::CentralPanel::default().frame(isl((6, 6, 0, 3))).show(ui, |ui| list(ui, view, settings));
             } else if lay == PaneLayout::All {
                 egui::Panel::left("tab_left")
                     .frame(isl((3, 3, 0, 3)))
                     .show_separator_line(true)
                     .resizable(true)
                     .default_size(440.0)
-                    .show(ui, |ui| list(ui, view));
+                    .show(ui, |ui| list(ui, view, settings));
             }
             let mut action = None;
             if lay != PaneLayout::Center {

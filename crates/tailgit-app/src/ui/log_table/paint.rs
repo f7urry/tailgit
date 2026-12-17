@@ -4,7 +4,8 @@ use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Stroke, Vec2};
 use log_graph::{LineEnd, RowPrint};
 
 use super::{LABEL_LINE_H, LANE_W, ROW_H};
-use crate::settings::{LabelPosition, LabelStyle};
+use crate::settings::{LabelPosition, LabelPrefs, LabelStyle, TagStyle};
+use git_core::refs::{RefKind, RefLabel};
 
 /// Subject text; a conventional-commit prefix (`fix:`, `feat(x):`) is drawn bold.
 fn paint_subject(p: &egui::Painter, pos: Pos2, subject: &str, color: Color32, bold_prefix: bool) -> f32 {
@@ -95,31 +96,108 @@ pub(super) fn paint_graph(painter: &egui::Painter, rect: Rect, mid: f32, rp: &Ro
     8.0 + LANE_W * (max_lane as f32 + 1.0)
 }
 
-/// Draws up to four pills starting at `x`, vertically centred on `cy`, then "+n"; returns the end x.
+/// How one group of ref labels is drawn.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum PillStyle {
+    Pill(LabelStyle),
+    /// A single tag icon for the whole group (names shown on hover).
+    Icon,
+}
+
+impl From<LabelStyle> for PillStyle {
+    fn from(s: LabelStyle) -> Self {
+        PillStyle::Pill(s)
+    }
+}
+
+impl From<TagStyle> for PillStyle {
+    fn from(s: TagStyle) -> Self {
+        match s {
+            TagStyle::Colorful => PillStyle::Pill(LabelStyle::Colorful),
+            TagStyle::Accent => PillStyle::Pill(LabelStyle::Accent),
+            TagStyle::Border => PillStyle::Pill(LabelStyle::Border),
+            TagStyle::Icon => PillStyle::Icon,
+        }
+    }
+}
+
+/// One group of ref labels (branches or tags) with its own placement and look.
+#[derive(Clone, Copy)]
+pub(super) struct LabelGroup<'a> {
+    pub labels: &'a [RefLabel],
+    pub pos: LabelPosition,
+    pub style: PillStyle,
+}
+
+/// Splits a commit's labels into (branches, tags); tags always sort last (see `labels_by_commit`).
+pub(super) fn split_labels(labels: &[RefLabel]) -> (&[RefLabel], &[RefLabel]) {
+    labels.split_at(labels.partition_point(|l| l.kind != RefKind::Tag))
+}
+
+/// Branch and tag groups for a commit's labels; a hidden group gets no labels.
+pub(super) fn label_groups(labels: &[RefLabel], prefs: LabelPrefs) -> [LabelGroup<'_>; 2] {
+    let (branches, tags) = split_labels(labels);
+    let group = |labels, pos: LabelPosition, style: PillStyle| LabelGroup {
+        labels: if pos == LabelPosition::Hidden { &[] } else { labels },
+        pos,
+        style,
+    };
+    [group(branches, prefs.branch_pos, prefs.branch_style.into()), group(tags, prefs.tag_pos, prefs.tag_style.into())]
+}
+
+/// Whether the groups need a pill line above and / or below the subject.
+pub(super) fn label_lines(groups: &[LabelGroup]) -> (bool, bool) {
+    let has = |pos| groups.iter().any(|g| g.pos == pos && !g.labels.is_empty());
+    (has(LabelPosition::Top), has(LabelPosition::Bottom))
+}
+
+/// Draws up to four pills starting at `x`, vertically centred on `cy`, then "+n"; returns the end x
+/// and, for the icon style, the icon's rect (for its tooltip).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn paint_pills(
     p: &egui::Painter,
     mut x: f32,
     cy: f32,
-    labels: &[git_core::refs::RefLabel],
-    style: LabelStyle,
+    labels: &[RefLabel],
+    style: PillStyle,
     dark: bool,
     text: Color32,
     weak: Color32,
-) -> f32 {
+) -> (f32, Option<Rect>) {
+    let style = match style {
+        _ if labels.is_empty() => return (x, None),
+        PillStyle::Icon => return paint_tag_icon(p, x, cy, labels.len(), dark, weak),
+        PillStyle::Pill(s) => s,
+    };
     for (k, label) in labels.iter().enumerate() {
         if k == 4 {
             let g = p.layout_no_wrap(format!("+{}", labels.len() - 4), FontId::proportional(11.5), weak);
             let w = g.size().x;
             p.galley(Pos2::new(x, cy - g.size().y / 2.0), g, weak);
-            return x + w;
+            return (x + w, None);
         }
         x += paint_pill(p, Pos2::new(x, cy), label, dark, style, text) + 6.0;
     }
-    x
+    (x, None)
 }
 
-/// Lays out the subject and its ref pills for the chosen placement (`Column` and `Hidden` draw no pills here).
+/// Compact tag icon (with the count when there are several tags); returns the end x and its rect.
+fn paint_tag_icon(p: &egui::Painter, x: f32, cy: f32, count: usize, dark: bool, weak: Color32) -> (f32, Option<Rect>) {
+    let c = crate::theme::sys::yellow(dark);
+    let icon = p.layout_no_wrap("\u{f02b}".to_string(), FontId::proportional(12.0), c);
+    let mut w = icon.size().x;
+    p.galley(Pos2::new(x, cy - icon.size().y / 2.0), icon, c);
+    if count > 1 {
+        let n = p.layout_no_wrap(count.to_string(), FontId::proportional(11.0), weak);
+        p.galley(Pos2::new(x + w + 2.0, cy - n.size().y / 2.0), n.clone(), weak);
+        w += 2.0 + n.size().x;
+    }
+    let r = Rect::from_min_max(Pos2::new(x - 3.0, cy - 9.0), Pos2::new(x + w + 3.0, cy + 9.0));
+    (x + w + 6.0, Some(r))
+}
+
+/// Lays out the subject and the label groups for their placements (`Column` and `Hidden` draw nothing
+/// here); returns the rect of a tag icon, if one was drawn.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn paint_subject_and_labels(
     p: &egui::Painter,
@@ -129,38 +207,31 @@ pub(super) fn paint_subject_and_labels(
     subject: &str,
     text: Color32,
     bold: bool,
-    labels: &[git_core::refs::RefLabel],
-    pos: LabelPosition,
-    style: LabelStyle,
+    groups: &[LabelGroup],
     dark: bool,
-) {
+) -> Option<Rect> {
     let weak = p.ctx().global_style().visuals.weak_text_color();
-    let mut sx = x;
-    let mut pills: Option<(f32, f32)> = None; // (x, cy)
-    match pos {
-        LabelPosition::Top => pills = Some((x, row_top + LABEL_LINE_H / 2.0 + 2.0)),
-        LabelPosition::Bottom => pills = Some((x, row_top + ROW_H - 3.0 + LABEL_LINE_H / 2.0)),
-        LabelPosition::Left if !labels.is_empty() => {
-            sx = paint_pills(p, x, cy, labels, style, dark, text, weak) + 4.0;
+    let mut icon = None;
+    let mut draw_line = |pos: LabelPosition, mut x: f32, y: f32| {
+        for g in groups.iter().filter(|g| g.pos == pos) {
+            let (end, r) = paint_pills(p, x, y, g.labels, g.style, dark, text, weak);
+            x = end;
+            icon = icon.or(r);
         }
-        _ => {}
-    }
+        x
+    };
+    draw_line(LabelPosition::Top, x, row_top + LABEL_LINE_H / 2.0 + 2.0);
+    draw_line(LabelPosition::Bottom, x, cy + ROW_H / 2.0 - 3.0 + LABEL_LINE_H / 2.0);
+    let left = draw_line(LabelPosition::Left, x, cy);
+    let sx = if left > x { left + 4.0 } else { x };
     let w = paint_subject(p, Pos2::new(sx, cy), subject, text, bold);
-    match (pos, pills) {
-        (LabelPosition::Right, _) if !labels.is_empty() => {
-            paint_pills(p, sx + w + 10.0, cy, labels, style, dark, text, weak);
-        }
-        (_, Some((px, py))) if !labels.is_empty() => {
-            paint_pills(p, px, py, labels, style, dark, text, weak);
-        }
-        _ => {}
-    }
+    draw_line(LabelPosition::Right, sx + w + 10.0, cy);
+    icon
 }
 
 /// A ref pill centred vertically on `pos` (left edge at `pos.x`); returns its width.
-fn paint_pill(p: &egui::Painter, pos: Pos2, label: &git_core::refs::RefLabel, dark: bool, style: LabelStyle, text_color: Color32) -> f32 {
+fn paint_pill(p: &egui::Painter, pos: Pos2, label: &RefLabel, dark: bool, style: LabelStyle, text_color: Color32) -> f32 {
     use crate::theme::sys;
-    use git_core::refs::RefKind;
     let palette = [
         sys::blue(dark),
         sys::green(dark),
