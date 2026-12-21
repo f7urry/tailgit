@@ -3,6 +3,7 @@
 use git_core::ops::{self, PullMode, PushOptions, ResetMode, TodoItem};
 use git_core::partial::{self, LineKey, PartialKind};
 use git_core::{conflicts, stash, Git, Result};
+use std::path::PathBuf;
 
 #[derive(Debug, Clone)]
 pub enum Op {
@@ -49,7 +50,16 @@ pub enum Op {
     RevertContinue,
     RevertAbort,
     Reset { target: String, mode: ResetMode },
+    /// Retry `op` after supplying HTTPS credentials for `host` (optionally saved to the helper).
+    WithCredentials { host: String, user: String, secret: String, save: bool, op: Box<Op> },
     Fetch,
+    FetchRemote(String),
+    AddRemote { name: String, url: String, fetch: bool },
+    RemoveRemote(String),
+    /// Rename and/or change URLs; `None`/unchanged parts are skipped by the dialog.
+    EditRemote { old: String, new: String, url: Option<String>, push_url: Option<String> },
+    PruneRemote(String),
+    SetRemoteHead(String),
     Pull(PullMode),
     Push(PushOptions),
     UpdateBranch { branch: String, remote: String, remote_branch: String, current: bool },
@@ -83,6 +93,23 @@ pub enum Op {
         old: Option<Vec<u8>>,
         new: Option<Vec<u8>>,
     },
+    /// Save these commits (oldest first) as one mbox patch file.
+    CreatePatch { hashes: Vec<String>, dest: PathBuf },
+    /// Save local changes to tracked files as a diff.
+    CreatePatchFromChanges { staged_only: bool, dest: PathBuf },
+    ApplyPatch(PathBuf),
+    AmContinue,
+    AmSkip,
+    AmAbort,
+    CreateBundle { dest: PathBuf, revs: Vec<String> },
+    /// Bundle commit `tip` (only `base..tip` when given) as branch `name`.
+    CreateBundleAt { dest: PathBuf, tip: String, base: Option<String>, name: String },
+    /// Fetch `head` from a bundle file into local branch `branch`.
+    ApplyBundle { file: PathBuf, head: String, branch: String },
+}
+
+fn file_name(p: &std::path::Path) -> String {
+    p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
 fn short(s: &str) -> &str {
@@ -106,7 +133,15 @@ impl Op {
     /// The operation itself, looking through an `OnBranch` wrapper.
     pub fn inner(&self) -> &Op {
         match self {
-            Op::OnBranch { op, .. } => op.inner(),
+            Op::OnBranch { op, .. } | Op::WithCredentials { op, .. } => op.inner(),
+            o => o,
+        }
+    }
+
+    /// The operation without any credentials wrapper.
+    pub fn without_credentials(&self) -> &Op {
+        match self {
+            Op::WithCredentials { op, .. } => op.without_credentials(),
             o => o,
         }
     }
@@ -153,6 +188,13 @@ impl Op {
             Op::RevertAbort => "Abort revert".into(),
             Op::Reset { target, mode } => format!("Reset ({mode:?}) to {}", short(target)),
             Op::Fetch => "Fetch".into(),
+            Op::WithCredentials { op, .. } => op.title(),
+            Op::FetchRemote(r) => format!("Fetch {r}"),
+            Op::AddRemote { name, .. } => format!("Add remote {name}"),
+            Op::RemoveRemote(r) => format!("Remove remote {r}"),
+            Op::EditRemote { old, .. } => format!("Edit remote {old}"),
+            Op::PruneRemote(r) => format!("Prune {r}"),
+            Op::SetRemoteHead(r) => format!("Set default branch of {r}"),
             Op::Pull(m) => format!("Pull ({m:?})"),
             Op::UpdateBranch { branch, .. } => format!("Update {branch}"),
             Op::Push(o) => format!("Push {} to {}/{}", o.local_branch, o.remote, o.remote_branch),
@@ -185,6 +227,14 @@ impl Op {
                 };
                 format!("{verb} {} line(s) of {path}", keys.len())
             }
+            Op::CreatePatch { hashes, .. } => format!("Create patch from {} commit(s)", hashes.len()),
+            Op::CreatePatchFromChanges { .. } => "Create patch from changes".into(),
+            Op::ApplyPatch(f) => format!("Apply patch {}", file_name(f)),
+            Op::AmContinue => "Continue applying patch".into(),
+            Op::AmSkip => "Skip patch".into(),
+            Op::AmAbort => "Abort applying patch".into(),
+            Op::CreateBundle { dest, .. } | Op::CreateBundleAt { dest, .. } => format!("Create bundle {}", file_name(dest)),
+            Op::ApplyBundle { branch, .. } => format!("Apply bundle into {branch}"),
         }
     }
 
@@ -252,6 +302,39 @@ impl Op {
             Op::RevertAbort => ops::revert_abort(git),
             Op::Reset { target, mode } => ops::reset(git, &target, mode),
             Op::Fetch => ops::fetch(git, None, progress),
+            Op::WithCredentials { host, user, secret, save, op } => {
+                let c = git_core::runner::Credentials { host, user, secret };
+                git.set_credentials(c.clone())?;
+                if save {
+                    git.save_credentials(&c)?;
+                }
+                op.run(git, progress)
+            }
+            Op::FetchRemote(r) => ops::fetch(git, Some(&r), progress),
+            Op::AddRemote { name, url, fetch } => {
+                let out = ops::add_remote(git, &name, &url)?;
+                if fetch {
+                    ops::fetch(git, Some(&name), progress)
+                } else {
+                    Ok(out)
+                }
+            }
+            Op::RemoveRemote(r) => ops::remove_remote(git, &r),
+            Op::EditRemote { old, new, url, push_url } => {
+                let mut out = String::new();
+                if old != new {
+                    out.push_str(&ops::rename_remote(git, &old, &new)?);
+                }
+                if let Some(u) = url {
+                    out.push_str(&ops::set_remote_url(git, &new, &u, false)?);
+                }
+                if let Some(u) = push_url {
+                    out.push_str(&ops::set_remote_url(git, &new, &u, true)?);
+                }
+                Ok(out)
+            }
+            Op::PruneRemote(r) => ops::prune_remote(git, &r),
+            Op::SetRemoteHead(r) => ops::set_remote_head(git, &r),
             Op::Pull(mode) => ops::pull(git, mode, progress),
             Op::Push(o) => ops::push(git, &o, progress),
             Op::UpdateBranch { branch, remote, remote_branch, current } => {
@@ -279,6 +362,15 @@ impl Op {
             Op::PartialLines { kind, path, keys, old, new } => {
                 partial::apply(git, kind, &path, &keys, old.as_deref(), new.as_deref())
             }
+            Op::CreatePatch { hashes, dest } => ops::create_patch_from_commits(git, &hashes, &dest),
+            Op::CreatePatchFromChanges { staged_only, dest } => ops::create_patch_from_changes(git, staged_only, &dest),
+            Op::ApplyPatch(f) => ops::apply_patch(git, &f),
+            Op::AmContinue => ops::am_continue(git),
+            Op::AmSkip => ops::am_skip(git),
+            Op::AmAbort => ops::am_abort(git),
+            Op::CreateBundle { dest, revs } => ops::create_bundle(git, &dest, &revs),
+            Op::CreateBundleAt { dest, tip, base, name } => ops::create_bundle_at(git, &dest, &tip, base.as_deref(), &name),
+            Op::ApplyBundle { file, head, branch } => ops::apply_bundle(git, &file, &head, &branch),
         }
     }
 }

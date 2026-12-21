@@ -35,6 +35,7 @@ pub(super) fn state_banner(ui: &mut egui::Ui, view: &mut RepoView, dark: bool) {
                         RepoState::Rebasing => Some(("Abort Rebase", Op::RebaseAbort)),
                         RepoState::CherryPicking => Some(("Abort Cherry-Pick", Op::CherryPickAbort)),
                         RepoState::Reverting => Some(("Abort Revert", Op::RevertAbort)),
+                        RepoState::ApplyingPatch => Some(("Abort Patch", Op::AmAbort)),
                         RepoState::Normal => None,
                     };
                     if let Some((label, o)) = abort {

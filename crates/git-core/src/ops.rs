@@ -726,6 +726,46 @@ pub fn push(git: &Git, opts: &PushOptions, progress: impl FnMut(&str)) -> Result
     git.write_with_progress(&args, progress)
 }
 
+fn valid_remote_name(name: &str) -> Result<()> {
+    if name.trim().is_empty() || name.chars().any(char::is_whitespace) || name.starts_with('-') {
+        return Err(GitError::Invalid(format!("'{name}' is not a valid remote name")));
+    }
+    Ok(())
+}
+
+pub fn add_remote(git: &Git, name: &str, url: &str) -> Result<String> {
+    valid_remote_name(name)?;
+    if url.trim().is_empty() {
+        return Err(GitError::Invalid("Remote URL cannot be empty".into()));
+    }
+    git.write(&["remote", "add", name, url])
+}
+
+pub fn remove_remote(git: &Git, name: &str) -> Result<String> {
+    git.write(&["remote", "remove", name])
+}
+
+pub fn rename_remote(git: &Git, old: &str, new: &str) -> Result<String> {
+    valid_remote_name(new)?;
+    git.write(&["remote", "rename", old, new])
+}
+
+pub fn set_remote_url(git: &Git, name: &str, url: &str, push: bool) -> Result<String> {
+    if push {
+        git.write(&["remote", "set-url", "--push", name, url])
+    } else {
+        git.write(&["remote", "set-url", name, url])
+    }
+}
+
+pub fn prune_remote(git: &Git, name: &str) -> Result<String> {
+    git.write(&["remote", "prune", name])
+}
+
+pub fn set_remote_head(git: &Git, name: &str) -> Result<String> {
+    git.write(&["remote", "set-head", name, "--auto"])
+}
+
 pub fn push_tag(git: &Git, remote: &str, tag: &str) -> Result<String> {
     let spec = format!("refs/tags/{tag}");
     git.write(&["push", "--porcelain", remote, &spec])
@@ -743,4 +783,122 @@ fn is_empty_pick(git: &Git, head_file: &str) -> bool {
         return false;
     }
     matches!(git.exec(&["diff", "--cached", "--quiet", "HEAD"], None, Access::Read), Ok(o) if o.success())
+}
+
+// ---- patches & bundles -----------------------------------------------------
+
+fn path_str(p: &std::path::Path) -> Result<&str> {
+    p.to_str().ok_or_else(|| GitError::Invalid(format!("path is not valid UTF-8: {}", p.display())))
+}
+
+/// Writes the given commits (oldest first) as one mbox patch (`git format-patch --stdout`).
+pub fn create_patch_from_commits(git: &Git, hashes: &[String], dest: &std::path::Path) -> Result<String> {
+    if hashes.is_empty() {
+        return Err(GitError::Invalid("no commits selected".into()));
+    }
+    let mut out = Vec::new();
+    for h in hashes {
+        // `-1 <hash>` also works for a root commit.
+        out.extend(git.read_bytes(&["format-patch", "--stdout", "--binary", "-1", h])?);
+    }
+    std::fs::write(dest, out)?;
+    Ok(format!("Saved {} commit(s) to {}", hashes.len(), dest.display()))
+}
+
+/// Writes local changes to tracked files as a plain diff (`git diff --binary`).
+pub fn create_patch_from_changes(git: &Git, staged_only: bool, dest: &std::path::Path) -> Result<String> {
+    let has_head = git.exec(&["rev-parse", "--verify", "-q", "HEAD"], None, crate::runner::Access::Read)?.success();
+    let args: Vec<&str> = match (staged_only, has_head) {
+        (true, _) => vec!["diff", "--binary", "--cached"],
+        (false, true) => vec!["diff", "--binary", "HEAD"],
+        (false, false) => vec!["diff", "--binary", "--cached"],
+    };
+    let out = git.read_bytes(&args)?;
+    if out.is_empty() {
+        return Err(GitError::Invalid("there are no changes to tracked files".into()));
+    }
+    std::fs::write(dest, out)?;
+    Ok(format!("Saved patch to {}", dest.display()))
+}
+
+/// True when the file is a `git format-patch` mbox (applied with `git am`).
+pub fn is_mbox_patch(file: &std::path::Path) -> bool {
+    let Ok(text) = std::fs::read(file) else { return false };
+    let first = text.split(|b| *b == b'\n').next().unwrap_or_default();
+    let first = String::from_utf8_lossy(first);
+    let mut parts = first.split_whitespace();
+    parts.next() == Some("From")
+        && parts.next().is_some_and(|h| h.len() >= 40 && h.chars().all(|c| c.is_ascii_hexdigit()))
+}
+
+/// Applies a patch: mbox patches become commits (`git am --3way`); plain diffs
+/// are applied to the work tree (`git apply --3way`, falling back to plain apply).
+pub fn apply_patch(git: &Git, file: &std::path::Path) -> Result<String> {
+    let f = path_str(file)?;
+    if is_mbox_patch(file) {
+        return git.write(&["am", "--3way", f]);
+    }
+    match git.write(&["apply", "--3way", f]) {
+        Ok(s) => Ok(s),
+        Err(_) => git.write(&["apply", f]),
+    }
+}
+
+pub fn am_continue(git: &Git) -> Result<String> {
+    git.write(&["am", "--continue"])
+}
+
+pub fn am_skip(git: &Git) -> Result<String> {
+    git.write(&["am", "--skip"])
+}
+
+pub fn am_abort(git: &Git) -> Result<String> {
+    git.write(&["am", "--abort"])
+}
+
+/// `git bundle create <dest> <revs...>` (e.g. a branch, `--all` or `base..tip`).
+pub fn create_bundle(git: &Git, dest: &std::path::Path, revs: &[String]) -> Result<String> {
+    if revs.is_empty() {
+        return Err(GitError::Invalid("nothing to bundle".into()));
+    }
+    let d = path_str(dest)?;
+    let mut args = vec!["bundle", "create", d];
+    args.extend(revs.iter().map(|s| s.as_str()));
+    git.write(&args)?;
+    Ok(format!("Saved bundle to {}", dest.display()))
+}
+
+/// Verifies a bundle against this repository and lists its heads as (hash, ref).
+pub fn bundle_heads(git: &Git, file: &std::path::Path) -> Result<Vec<(String, String)>> {
+    let f = path_str(file)?;
+    git.read(&["bundle", "verify", f])?;
+    let out = git.read(&["bundle", "list-heads", f])?;
+    Ok(out
+        .lines()
+        .filter_map(|l| l.split_once(' '))
+        .map(|(h, r)| (h.to_string(), r.trim().to_string()))
+        .collect())
+}
+
+/// Fetches `head_ref` from the bundle into local branch `branch`.
+pub fn apply_bundle(git: &Git, file: &std::path::Path, head_ref: &str, branch: &str) -> Result<String> {
+    validate_ref_name(git, branch)?;
+    let f = path_str(file)?;
+    let spec = format!("{head_ref}:refs/heads/{branch}");
+    git.write(&["fetch", f, &spec])
+}
+
+/// Bundles the history of commit `tip` (optionally only `base..tip`) under the head
+/// `refs/heads/<name>`, via a temporary ref so a bare commit can be bundled.
+pub fn create_bundle_at(git: &Git, dest: &std::path::Path, tip: &str, base: Option<&str>, name: &str) -> Result<String> {
+    validate_ref_name(git, name)?;
+    let temp = format!("refs/heads/tailgit-bundle-tmp/{name}");
+    git.write(&["update-ref", &temp, tip])?;
+    let rev = match base {
+        Some(b) => vec![format!("^{b}"), temp.clone()],
+        None => vec![temp.clone()],
+    };
+    let res = create_bundle(git, dest, &rev);
+    let _ = git.write(&["update-ref", "-d", &temp]);
+    res
 }

@@ -11,6 +11,7 @@ pub mod stash_panel;
 pub mod stash_sidebar;
 pub mod toast;
 pub mod overview;
+pub mod patch;
 
 use chrono::{Local, TimeZone};
 use eframe::egui::{self, Color32, RichText};

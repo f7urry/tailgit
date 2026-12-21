@@ -85,6 +85,36 @@ pub enum Dialog {
         upstream: String,
         candidates: Vec<String>,
     },
+    /// Git needed HTTPS credentials; retries `op` with them.
+    Credentials {
+        op: Op,
+        host: String,
+        user: String,
+        secret: String,
+        save: bool,
+    },
+    AddRemote {
+        name: String,
+        url: String,
+        fetch: bool,
+        existing: Vec<String>,
+    },
+    EditRemote {
+        old: String,
+        name: String,
+        url: String,
+        push_url: String,
+        orig_url: String,
+        orig_push: String,
+        existing: Vec<String>,
+    },
+    /// Pick which head of a bundle to fetch, and into which local branch.
+    ApplyBundle {
+        file: std::path::PathBuf,
+        heads: Vec<String>,
+        selected: usize,
+        branch: String,
+    },
     /// Files that differ between `rev` and the working tree; `None` while loading.
     WorktreeDiff {
         rev: String,
@@ -458,6 +488,60 @@ fn body(ui: &mut egui::Ui, dialog: &mut Dialog) -> Outcome {
                 keep_index: k,
             })
         }
+        Dialog::Credentials { op, host, user, secret, save } => {
+            ui.heading("Authentication required");
+            ui.label(format!("{} needs credentials for {host}.", op.title()));
+            name_field(ui, "Username:", user);
+            ui.label("Password or access token:");
+            ui.add(egui::TextEdit::singleline(secret).password(true).desired_width(f32::INFINITY));
+            ui.checkbox(save, "Remember with git's credential helper");
+            let r = buttons(ui, "Continue", !user.trim().is_empty() && !secret.is_empty(), false);
+            let (o, h, u, s, v) = (op.clone(), host.clone(), user.trim().to_string(), secret.clone(), *save);
+            close_or(r, &|| Op::WithCredentials {
+                host: h.clone(),
+                user: u.clone(),
+                secret: s.clone(),
+                save: v,
+                op: Box::new(o.clone()),
+            })
+        }
+        Dialog::AddRemote { name, url, fetch, existing } => {
+            ui.heading("Add Remote");
+            name_field(ui, "Name:", name);
+            ui.label("URL:");
+            ui.add(egui::TextEdit::singleline(url).desired_width(f32::INFINITY));
+            ui.checkbox(fetch, "Fetch after adding");
+            let n = name.trim();
+            let dup = existing.iter().any(|e| e == n);
+            if dup {
+                ui.label(RichText::new("A remote with this name already exists").color(crate::theme::sys::red(ui.visuals().dark_mode)));
+            }
+            let ok = !n.is_empty() && !n.chars().any(char::is_whitespace) && !url.trim().is_empty() && !dup;
+            let r = buttons(ui, "Add", ok, false);
+            let (n, u, f) = (n.to_string(), url.trim().to_string(), *fetch);
+            close_or(r, &|| Op::AddRemote { name: n.clone(), url: u.clone(), fetch: f })
+        }
+        Dialog::EditRemote { old, name, url, push_url, orig_url, orig_push, existing } => {
+            ui.heading(format!("Edit Remote {old}"));
+            name_field(ui, "Name:", name);
+            ui.label("URL:");
+            ui.add(egui::TextEdit::singleline(url).desired_width(f32::INFINITY));
+            ui.label("Push URL (optional):");
+            ui.add(egui::TextEdit::singleline(push_url).desired_width(f32::INFINITY));
+            let n = name.trim();
+            let dup = n != old && existing.iter().any(|e| e == n);
+            if dup {
+                ui.label(RichText::new("A remote with this name already exists").color(crate::theme::sys::red(ui.visuals().dark_mode)));
+            }
+            let (u, p) = (url.trim(), push_url.trim());
+            let changed = n != old || u != orig_url.as_str() || p != orig_push.as_str();
+            let ok = !n.is_empty() && !n.chars().any(char::is_whitespace) && !u.is_empty() && !dup && changed;
+            let r = buttons(ui, "Save", ok, false);
+            let (o, n2) = (old.clone(), n.to_string());
+            let url_op = (u != orig_url.as_str()).then(|| u.to_string());
+            let push_op = (p != orig_push.as_str() && !p.is_empty()).then(|| p.to_string());
+            close_or(r, &|| Op::EditRemote { old: o.clone(), new: n2.clone(), url: url_op.clone(), push_url: push_op.clone() })
+        }
         Dialog::StashBranch { selector, name } => {
             ui.heading(format!("Unstash {selector} as branch"));
             name_field(ui, "Branch name:", name);
@@ -625,6 +709,30 @@ fn body(ui: &mut egui::Ui, dialog: &mut Dialog) -> Outcome {
                 out = Outcome::Close;
             }
             out
+        }
+        Dialog::ApplyBundle { file, heads, selected, branch } => {
+            ui.heading("Apply Bundle");
+            let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            ui.label(RichText::new(name).weak());
+            ui.label("Branch in bundle:");
+            let before = *selected;
+            egui::ComboBox::from_id_salt("bundle_head")
+                .selected_text(heads.get(*selected).map(String::as_str).unwrap_or(""))
+                .width(300.0)
+                .show_ui(ui, |ui| {
+                    for (i, h) in heads.iter().enumerate() {
+                        ui.selectable_value(selected, i, h);
+                    }
+                });
+            if *selected != before {
+                *branch = crate::ui::patch::branch_from_ref(&heads[*selected]);
+            }
+            ui.label("Into local branch:");
+            ui.add(egui::TextEdit::singleline(branch).desired_width(300.0));
+            ui.label(RichText::new("An existing branch is only updated if it fast-forwards.").small().weak());
+            let r = buttons(ui, "Apply", !branch.trim().is_empty(), false);
+            let op = Op::ApplyBundle { file: file.clone(), head: heads[*selected].clone(), branch: branch.trim().to_string() };
+            close_or(r, &|| op.clone())
         }
         Dialog::SetUpstream {
             branch,

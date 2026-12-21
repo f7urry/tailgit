@@ -10,6 +10,7 @@ pub enum RepoState {
     Rebasing,
     CherryPicking,
     Reverting,
+    ApplyingPatch,
 }
 
 impl RepoState {
@@ -20,13 +21,16 @@ impl RepoState {
             RepoState::Rebasing => "Rebasing",
             RepoState::CherryPicking => "Cherry-picking",
             RepoState::Reverting => "Reverting",
+            RepoState::ApplyingPatch => "Applying patch",
         }
     }
 }
 
 pub fn read_state(git: &Git) -> RepoState {
     let d = git.git_dir();
-    if d.join("rebase-merge").is_dir() || d.join("rebase-apply").is_dir() {
+    if d.join("rebase-apply").join("applying").is_file() {
+        RepoState::ApplyingPatch
+    } else if d.join("rebase-merge").is_dir() || d.join("rebase-apply").is_dir() {
         RepoState::Rebasing
     } else if d.join("MERGE_HEAD").is_file() {
         RepoState::Merging

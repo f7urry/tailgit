@@ -133,6 +133,7 @@ pub fn show(ui: &mut egui::Ui, view: &mut RepoView, settings: &mut Settings) {
         .map(|b| b.name.clone())
         .collect();
     let remotes = refs.remotes.clone();
+    let remote_info = refs.remote_info.clone();
     let selected = view.log.inputs.branch.clone();
     let split = view.split_branch().map(str::to_string);
 
@@ -165,16 +166,38 @@ pub fn show(ui: &mut egui::Ui, view: &mut RepoView, settings: &mut Settings) {
                 actions.push(Action::Filter(if head_sel { None } else { Some("HEAD".into()) }));
             }
             ui.add_space(8.0);
-            group(ui, "Local", "grp_local", 0.0, local, &search, &ctx, &mut actions);
+            group(ui, "Local", "grp_local", 0.0, local, &search, &ctx, &mut actions, None);
             ui.add_space(8.0);
             let total: usize = remote_groups.values().map(Vec::len).sum();
-            if section(ui, "Remote", total, "grp_remote", 0.0, true, !search.is_empty()) {
+            let (open, hdr) = section(ui, "Remote", total, "grp_remote", 0.0, true, !search.is_empty());
+            hdr.context_menu(|ui| {
+                ui.spacing_mut().button_padding = egui::vec2(14.0, 6.0);
+                if ui.button("Add Remote…").clicked() {
+                    actions.push(Action::Dialog(Dialog::AddRemote {
+                        name: if remotes.is_empty() { "origin".into() } else { String::new() },
+                        url: String::new(),
+                        fetch: true,
+                        existing: remotes.clone(),
+                    }));
+                    ui.close();
+                }
+                if !remotes.is_empty() && ui.button("Fetch All Remotes").clicked() {
+                    actions.push(Action::Op(Op::Fetch));
+                    ui.close();
+                }
+            });
+            if open {
+                // Every configured remote is listed, even without fetched branches.
+                for info in &remote_info {
+                    remote_groups.entry(info.name.clone()).or_default();
+                }
                 for (remote, items) in remote_groups {
-                    group(ui, &remote, &format!("grp_remote_{remote}"), 8.0, items, &search, &ctx, &mut actions);
+                    let info = remote_info.iter().find(|i| i.name == remote);
+                    group(ui, &remote, &format!("grp_remote_{remote}"), 8.0, items, &search, &ctx, &mut actions, info);
                 }
             }
             ui.add_space(8.0);
-            group(ui, "Tags", "grp_tags", 0.0, tags, &search, &ctx, &mut actions);
+            group(ui, "Tags", "grp_tags", 0.0, tags, &search, &ctx, &mut actions, None);
         });
 
     for a in actions {
@@ -382,7 +405,7 @@ fn toggle(ui: &egui::Ui, id: &str, default: bool) {
 }
 
 /// Uppercase section header (LOCAL 11) with a disclosure triangle; returns whether it is open.
-fn section(ui: &mut egui::Ui, title: &str, count: usize, id: &str, indent: f32, default: bool, force: bool) -> bool {
+fn section(ui: &mut egui::Ui, title: &str, count: usize, id: &str, indent: f32, default: bool, force: bool) -> (bool, egui::Response) {
     let open = force || is_open(ui, id, default);
     let mc = muted(ui);
     let mut job = egui::text::LayoutJob::default();
@@ -395,7 +418,7 @@ fn section(ui: &mut egui::Ui, title: &str, count: usize, id: &str, indent: f32, 
     if r.clicked() && !force {
         toggle(ui, id, default);
     }
-    open
+    (open, r)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -408,7 +431,14 @@ fn group(
     search: &str,
     ctx: &Ctx,
     actions: &mut Vec<Action>,
+    remote: Option<&git_core::refs::Remote>,
 ) {
+    let header_menu = |r: egui::Response, actions: &mut Vec<Action>| {
+        if let Some(rem) = remote {
+            let r = r.on_hover_text(rem.url.clone());
+            r.context_menu(|ui| remote_menu(ui, rem, ctx, actions));
+        }
+    };
     if !search.is_empty() {
         let mut matches: Vec<Item> = items
             .into_iter()
@@ -418,13 +448,16 @@ fn group(
             return;
         }
         matches.sort_by(|a, b| a.name.cmp(&b.name));
-        section(ui, title, matches.len(), id, indent, true, true);
+        let (_, r) = section(ui, title, matches.len(), id, indent, true, true);
+        header_menu(r, actions);
         for item in &matches {
             leaf(ui, indent + 8.0, &item.path, item, ctx, actions);
         }
         return;
     }
-    if !section(ui, title, items.len(), id, indent, title != "Tags", false) {
+    let (open, r) = section(ui, title, items.len(), id, indent, title != "Tags", false);
+    header_menu(r, actions);
+    if !open {
         return;
     }
     let mut root = Folder::default();
@@ -492,6 +525,55 @@ fn leaf(ui: &mut egui::Ui, indent: f32, label: &str, item: &Item, ctx: &Ctx, act
     r.context_menu(|ui| menu(ui, item, ctx, actions));
 }
 
+fn remote_menu(ui: &mut egui::Ui, rem: &git_core::refs::Remote, ctx: &Ctx, actions: &mut Vec<Action>) {
+    ui.spacing_mut().button_padding = egui::vec2(14.0, 6.0);
+    let name = &rem.name;
+    let mut act = |ui: &mut egui::Ui, label: &str, a: Action| {
+        if ui.button(label).clicked() {
+            actions.push(a);
+            ui.close();
+        }
+    };
+    act(ui, "Fetch", Action::Op(Op::FetchRemote(name.clone())));
+    act(ui, "Prune Stale Branches", Action::Op(Op::PruneRemote(name.clone())));
+    if let Some(cur) = ctx.current {
+        if let Some(mut d) = dialogs::push_dialog_for(cur, None, 0, ctx.remotes) {
+            if let Dialog::Push { remote, .. } = &mut d {
+                *remote = name.clone();
+            }
+            act(ui, &format!("Push '{cur}' to '{name}'…"), Action::Dialog(d));
+        }
+    }
+    ui.separator();
+    act(
+        ui,
+        "Edit / Rename…",
+        Action::Dialog(Dialog::EditRemote {
+            old: name.clone(),
+            name: name.clone(),
+            url: rem.url.clone(),
+            push_url: rem.push_url.clone().unwrap_or_default(),
+            orig_url: rem.url.clone(),
+            orig_push: rem.push_url.clone().unwrap_or_default(),
+            existing: ctx.remotes.to_vec(),
+        }),
+    );
+    act(ui, "Set Default Branch (HEAD)", Action::Op(Op::SetRemoteHead(name.clone())));
+    act(ui, "Copy URL", Action::Copy(rem.url.clone()));
+    ui.separator();
+    act(
+        ui,
+        "Remove Remote…",
+        Action::Dialog(Dialog::Confirm {
+            title: "Remove Remote".into(),
+            text: format!("Remove remote '{name}' and its remote-tracking branches?"),
+            op: Op::RemoveRemote(name.clone()),
+            danger: true,
+            ok: "Remove".into(),
+        }),
+    );
+}
+
 fn checkout_action(item: &Item, _ctx: &Ctx) -> Action {
     match item.kind {
         RefKind::LocalBranch => Action::Op(Op::Checkout(item.name.clone())),
@@ -508,6 +590,7 @@ fn menu(ui: &mut egui::Ui, item: &Item, ctx: &Ctx, actions: &mut Vec<Action>) {
     let current = ctx.current.unwrap_or("HEAD");
     let name = &item.name;
     let local = item.kind == RefKind::LocalBranch;
+    let mut pending: Vec<Action> = Vec::new();
     let mut act = |ui: &mut egui::Ui, label: String, a: Action| {
         if ui.button(label).clicked() {
             actions.push(a);
@@ -655,6 +738,13 @@ fn menu(ui: &mut egui::Ui, item: &Item, ctx: &Ctx, actions: &mut Vec<Action>) {
     match item.kind {
         RefKind::LocalBranch => {
             ui.separator();
+            if ui.button("Create Bundle…").clicked() {
+                ui.close();
+                let file = format!("{}.bundle", crate::ui::patch::slug(name));
+                if let Some(dest) = crate::ui::patch::save_bundle(&file) {
+                    pending.push(Action::Op(Op::CreateBundle { dest, revs: vec![format!("refs/heads/{name}")] }));
+                }
+            }
             act(
                 ui,
                 "Rename…".into(),
@@ -727,4 +817,5 @@ fn menu(ui: &mut egui::Ui, item: &Item, ctx: &Ctx, actions: &mut Vec<Action>) {
     );
     act(ui, "Copy Name".into(), Action::Copy(name.clone()));
     act(ui, "Copy Commit Hash".into(), Action::Copy(item.target.clone()));
+    actions.extend(pending);
 }

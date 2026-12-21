@@ -41,6 +41,37 @@ impl GitOutput {
     }
 }
 
+/// HTTPS credentials supplied in the app, handed to git through `GIT_ASKPASS`
+/// for prompts that mention `host`.
+#[derive(Clone)]
+pub struct Credentials {
+    pub host: String,
+    pub user: String,
+    pub secret: String,
+}
+
+impl std::fmt::Debug for Credentials {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Credentials").field("host", &self.host).field("user", &self.user).finish_non_exhaustive()
+    }
+}
+
+/// Host named in git's `could not read Username for 'https://host'` style errors.
+pub fn auth_failure_host(output: &str) -> Option<String> {
+    let auth = output.contains("could not read Username")
+        || output.contains("could not read Password")
+        || output.contains("Authentication failed")
+        || output.contains("terminal prompts disabled");
+    if !auth {
+        return None;
+    }
+    let start = output.find("://")? + 3;
+    let rest = &output[start..];
+    let end = rest.find(|c: char| c == '/' || c == '\'' || c == '"' || c.is_whitespace()).unwrap_or(rest.len());
+    let host = rest[..end].rsplit('@').next().unwrap_or("");
+    (!host.is_empty()).then(|| host.to_string())
+}
+
 /// A git repository handle. Cheap to clone; safe to share between threads.
 #[derive(Debug, Clone)]
 pub struct Git {
@@ -49,6 +80,7 @@ pub struct Git {
     executable: PathBuf,
     /// Serializes write commands, mirroring git4idea's per-repo write lock.
     write_lock: Arc<Mutex<()>>,
+    creds: Arc<Mutex<Option<Credentials>>>,
 }
 
 /// Whether a command only reads repository state.
@@ -74,6 +106,7 @@ impl Git {
             git_dir: path.join(".git"),
             executable,
             write_lock: Arc::new(Mutex::new(())),
+            creds: Arc::new(Mutex::new(None)),
         };
         let out = probe.exec(
             &["rev-parse", "--show-toplevel", "--absolute-git-dir"],
@@ -96,7 +129,28 @@ impl Git {
             git_dir: PathBuf::from(git_dir),
             executable: probe.executable,
             write_lock: probe.write_lock,
+            creds: probe.creds,
         })
+    }
+
+    /// Uses these credentials for later network commands (kept in memory only).
+    pub fn set_credentials(&self, c: Credentials) -> Result<()> {
+        let path = std::env::temp_dir().join(format!("tailgit-askpass-{}.sh", std::process::id()));
+        let script = "#!/bin/sh\ncase \"$1\" in\n  *\"$TAILGIT_ASKPASS_HOST\"*) ;;\n  *) exit 1 ;;\nesac\ncase \"$1\" in\n  *sername*) printf '%s' \"$TAILGIT_ASKPASS_USER\" ;;\n  *) printf '%s' \"$TAILGIT_ASKPASS_SECRET\" ;;\nesac\n";
+        std::fs::write(&path, script).map_err(GitError::Spawn)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).map_err(GitError::Spawn)?;
+        }
+        *self.creds.lock().unwrap_or_else(|e| e.into_inner()) = Some(c);
+        Ok(())
+    }
+
+    /// Stores the credentials with git's configured credential helper.
+    pub fn save_credentials(&self, c: &Credentials) -> Result<String> {
+        let input = format!("protocol=https\nhost={}\nusername={}\npassword={}\n\n", c.host, c.user, c.secret);
+        self.write_stdin(&["credential", "approve"], input.as_bytes())
     }
 
     pub fn root(&self) -> &Path {
@@ -134,6 +188,13 @@ impl Git {
             .stderr(Stdio::piped());
         if access == Access::Read {
             cmd.env("GIT_OPTIONAL_LOCKS", "0");
+        }
+        if let Some(c) = self.creds.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+            let script = std::env::temp_dir().join(format!("tailgit-askpass-{}.sh", std::process::id()));
+            cmd.env("GIT_ASKPASS", script)
+                .env("TAILGIT_ASKPASS_HOST", &c.host)
+                .env("TAILGIT_ASKPASS_USER", &c.user)
+                .env("TAILGIT_ASKPASS_SECRET", &c.secret);
         }
         cmd
     }
@@ -258,5 +319,17 @@ fn check(args: &[&str], out: GitOutput) -> Result<GitOutput> {
             code: out.code,
             output: out.combined(),
         })
+    }
+}
+
+#[cfg(test)]
+mod auth_tests {
+    use super::auth_failure_host;
+
+    #[test]
+    fn finds_host() {
+        let t = "fatal: could not read Username for 'https://gitlab.appfuxion.com': terminal prompts disabled";
+        assert_eq!(auth_failure_host(t).as_deref(), Some("gitlab.appfuxion.com"));
+        assert_eq!(auth_failure_host("fatal: not a repo"), None);
     }
 }

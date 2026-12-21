@@ -615,6 +615,15 @@ impl RepoView {
                 self.notify(true, "All conflicts resolved: commit to finish".into());
             }
             RepoState::Merging => self.notify(true, "All conflicts resolved".into()),
+            RepoState::ApplyingPatch => {
+                self.dialog = crate::ui::dialogs::confirm_with(
+                    "Resolve Conflicts",
+                    "All conflicts have been resolved. Do you want to continue applying the patch?",
+                    Op::AmContinue,
+                    false,
+                    "Continue",
+                );
+            }
             RepoState::Normal => {}
         }
     }
@@ -870,6 +879,15 @@ impl RepoView {
                     let first = text.lines().find(|l| !l.trim().is_empty()).unwrap_or("failed");
                     if op.is_checkout() && is_local_changes_error(&text) {
                         self.dialog = Some(crate::ui::dialogs::Dialog::CheckoutChanges { op: op.clone(), details: text.clone() });
+                    }
+                    if let Some(host) = git_core::runner::auth_failure_host(&text) {
+                        self.dialog = Some(crate::ui::dialogs::Dialog::Credentials {
+                            op: op.without_credentials().clone(),
+                            host,
+                            user: String::new(),
+                            secret: String::new(),
+                            save: true,
+                        });
                     }
                     if matches!(op, Op::UndoDrop { .. }) {
                         self.notify(false, format!("Undo drop failed: {first}"));

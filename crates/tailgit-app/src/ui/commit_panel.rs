@@ -104,8 +104,34 @@ pub fn show(ui: &mut egui::Ui, view: &mut RepoView, settings: &mut Settings) {
         // Tree mode: Some(true) = expand every folder this frame, Some(false) = collapse every folder.
         let mut force: Option<bool> = None;
         let collapsed = settings.commit_files_collapsed;
+        let has_tracked = !staged.is_empty() || !unstaged.is_empty();
+        let has_staged = !staged.is_empty();
         if panel_header(ui, "Changes", collapsed, |ui| {
             ui.label(file_count);
+            let r = ui
+                .add(egui::Button::new(RichText::new("\u{f0c5}").size(12.0).color(muted)).frame_when_inactive(false).corner_radius(4.0).min_size(egui::vec2(24.0, 22.0)))
+                .on_hover_text("Patch");
+            egui::Popup::menu(&r).show(|ui| {
+                if ui.add_enabled(has_tracked, egui::Button::new("Create Patch from Changes…")).clicked() {
+                    ui.close();
+                    if let Some(dest) = super::patch::save_patch("changes.patch") {
+                        actions.push(Action::Op(Op::CreatePatchFromChanges { staged_only: false, dest }));
+                    }
+                }
+                if ui.add_enabled(has_staged, egui::Button::new("Create Patch from Staged…")).clicked() {
+                    ui.close();
+                    if let Some(dest) = super::patch::save_patch("staged.patch") {
+                        actions.push(Action::Op(Op::CreatePatchFromChanges { staged_only: true, dest }));
+                    }
+                }
+                ui.separator();
+                if ui.add_enabled(!busy, egui::Button::new("Apply Patch…")).clicked() {
+                    ui.close();
+                    if let Some(d) = super::patch::apply_patch_dialog() {
+                        actions.push(Action::Dialog(d));
+                    }
+                }
+            });
             if !collapsed {
                 ui.add_space(4.0);
                 // Right-to-left: tree first so the pair reads "flat, tree".

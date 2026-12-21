@@ -20,6 +20,7 @@ pub(super) fn row_menu(
     ui.spacing_mut().button_padding = egui::vec2(14.0, 6.0);
     let on_branch = |a: RowAction| bind(checkout_first, a);
     let short = c.short_hash().to_string();
+    let mut pending: Vec<RowAction> = Vec::new();
     let mut act = |ui: &mut egui::Ui, label: &str, a: RowAction| {
         if ui.button(label).clicked() {
             actions.push(a);
@@ -78,6 +79,20 @@ pub(super) fn row_menu(
             .expect("dialog"),
         )),
     );
+    ui.separator();
+    if ui.button("Create Patch…").clicked() {
+        ui.close();
+        let name = format!("{short}-{}.patch", crate::ui::patch::slug(&c.subject));
+        if let Some(dest) = crate::ui::patch::save_patch(&name) {
+            pending.push(RowAction::Op(Op::CreatePatch { hashes: vec![c.hash.clone()], dest }));
+        }
+    }
+    if ui.button("Create Bundle…").clicked() {
+        ui.close();
+        if let Some(dest) = crate::ui::patch::save_bundle(&format!("{short}.bundle")) {
+            pending.push(RowAction::Op(Op::CreateBundleAt { dest, tip: c.hash.clone(), base: None, name: format!("bundle-{short}") }));
+        }
+    }
     ui.separator();
     let rewrite_block = if current.is_none() {
         Some("Not on a branch".to_string())
@@ -196,6 +211,7 @@ pub(super) fn row_menu(
     if let Some(a) = drop_action {
         actions.push(a);
     }
+    actions.extend(pending);
 }
 
 /// Why history-rewriting ops are unavailable in the current repo state.
@@ -218,6 +234,7 @@ fn busy_reason(repo_state: RepoState, what: &str) -> Option<String> {
         RepoState::Rebasing => "rebase",
         RepoState::Merging => "merge",
         RepoState::CherryPicking => "cherry-pick",
+        RepoState::ApplyingPatch => "patch apply",
         _ => "revert",
     };
     Some(format!("Cannot {what} during {op}"))
@@ -246,6 +263,7 @@ pub(super) fn multi_menu(
         }
         s
     };
+    let mut pending: Vec<RowAction> = Vec::new();
     let mut act = |ui: &mut egui::Ui, label: &str, enabled: Option<String>, a: RowAction| {
         let mut r = ui.add_enabled(enabled.is_none(), egui::Button::new(label));
         if let Some(reason) = &enabled {
@@ -303,6 +321,28 @@ pub(super) fn multi_menu(
             .expect("dialog"),
         )),
     );
+    ui.separator();
+    if ui.button(format!("Create Patch from {n} Commits…")).clicked() {
+        ui.close();
+        let name = format!("{}-{n}-commits.patch", commits.last().map(|c| c.short_hash()).unwrap_or_default());
+        if let Some(dest) = crate::ui::patch::save_patch(&name) {
+            pending.push(RowAction::Op(Op::CreatePatch { hashes: commits.iter().rev().map(|c| c.hash.clone()).collect(), dest }));
+        }
+    }
+    if ui.button(format!("Create Bundle of {n} Commits…")).clicked() {
+        ui.close();
+        let (newest, oldest) = (commits[0], commits[n - 1]);
+        if let Some(dest) = crate::ui::patch::save_bundle(&format!("{}.bundle", newest.short_hash())) {
+            // Everything after the oldest selected commit's parent, up to the newest.
+            let base = oldest.parents.first().cloned();
+            pending.push(RowAction::Op(Op::CreateBundleAt {
+                dest,
+                tip: newest.hash.clone(),
+                base,
+                name: format!("bundle-{}", newest.short_hash()),
+            }));
+        }
+    }
     let squash_block = commits
         .iter()
         .find(|c| c.parents.len() > 1)
@@ -344,4 +384,5 @@ pub(super) fn multi_menu(
             ok: format!("Drop {n}"),
         })),
     );
+    actions.extend(pending);
 }

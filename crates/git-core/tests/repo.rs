@@ -557,3 +557,112 @@ fn unpushed_without_upstream_is_empty() {
     assert!(log::unpushed(&git).is_empty());
     assert!(status::last_fetch_time(&git).is_none());
 }
+
+#[test]
+fn remote_management() {
+    let dir = tempfile::tempdir().unwrap();
+    let git = init(dir.path());
+    commit_file(&git, "a.txt", "a", "first");
+    ops::add_remote(&git, "origin", "https://example.com/a.git").unwrap();
+    assert!(ops::add_remote(&git, "bad name", "x").is_err());
+    let info = refs::read_refs(&git).unwrap().remote_info;
+    assert_eq!(info.len(), 1);
+    assert_eq!(info[0].url, "https://example.com/a.git");
+    assert_eq!(info[0].push_url, None);
+
+    ops::set_remote_url(&git, "origin", "https://example.com/push.git", true).unwrap();
+    ops::rename_remote(&git, "origin", "up").unwrap();
+    let info = refs::read_refs(&git).unwrap().remote_info;
+    assert_eq!(info[0].name, "up");
+    assert_eq!(info[0].push_url.as_deref(), Some("https://example.com/push.git"));
+
+    ops::remove_remote(&git, "up").unwrap();
+    assert!(refs::read_refs(&git).unwrap().remotes.is_empty());
+}
+
+fn clone_of(src: &Git, dir: &Path) -> Git {
+    let ok = Command::new("git")
+        .args(["clone", "-q", src.root().to_str().unwrap(), "."])
+        .current_dir(dir)
+        .status()
+        .unwrap()
+        .success();
+    assert!(ok);
+    let git = Git::open(dir).unwrap();
+    git.write(&["config", "user.name", "Tester"]).unwrap();
+    git.write(&["config", "user.email", "t@example.com"]).unwrap();
+    git
+}
+
+#[test]
+fn patch_from_commits_applies_with_am() {
+    let (a, b, out) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let src = init(a.path());
+    commit_file(&src, "f.txt", "one\n", "c1");
+    let dst = clone_of(&src, b.path());
+    commit_file(&src, "f.txt", "one\ntwo\n", "c2");
+    commit_file(&src, "g.txt", "g\n", "c3");
+    let hashes: Vec<String> = ["HEAD~1", "HEAD"].iter().map(|r| ops::rev_parse(&src, r).unwrap()).collect();
+    let file = out.path().join("x.patch");
+    ops::create_patch_from_commits(&src, &hashes, &file).unwrap();
+    assert!(ops::is_mbox_patch(&file));
+    ops::apply_patch(&dst, &file).unwrap();
+    assert_eq!(subjects(&dst)[..3], ["c3", "c2", "c1"]);
+    assert_eq!(std::fs::read_to_string(dst.root().join("f.txt")).unwrap(), "one\ntwo\n");
+}
+
+#[test]
+fn patch_from_changes_applies_to_worktree() {
+    let (a, b, out) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let src = init(a.path());
+    commit_file(&src, "f.txt", "one\n", "c1");
+    let dst = clone_of(&src, b.path());
+    let file = out.path().join("c.patch");
+    assert!(ops::create_patch_from_changes(&src, false, &file).is_err());
+    write(&src, "f.txt", "one\nchanged\n");
+    ops::create_patch_from_changes(&src, false, &file).unwrap();
+    assert!(!ops::is_mbox_patch(&file));
+    ops::apply_patch(&dst, &file).unwrap();
+    assert_eq!(std::fs::read_to_string(dst.root().join("f.txt")).unwrap(), "one\nchanged\n");
+    assert_eq!(subjects(&dst), ["c1"]);
+}
+
+#[test]
+fn conflicting_am_enters_and_aborts_state() {
+    let (a, b, out) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let src = init(a.path());
+    commit_file(&src, "f.txt", "base\n", "c1");
+    let dst = clone_of(&src, b.path());
+    commit_file(&src, "f.txt", "theirs\n", "c2");
+    commit_file(&dst, "f.txt", "ours\n", "local");
+    let file = out.path().join("x.patch");
+    ops::create_patch_from_commits(&src, &[ops::rev_parse(&src, "HEAD").unwrap()], &file).unwrap();
+    assert!(ops::apply_patch(&dst, &file).is_err());
+    assert_eq!(repo_state::read_state(&dst), RepoState::ApplyingPatch);
+    ops::am_abort(&dst).unwrap();
+    assert_eq!(repo_state::read_state(&dst), RepoState::Normal);
+    assert_eq!(subjects(&dst)[0], "local");
+}
+
+#[test]
+fn bundle_round_trip() {
+    let (a, b, out) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let src = init(a.path());
+    commit_file(&src, "f.txt", "one\n", "c1");
+    commit_file(&src, "f.txt", "two\n", "c2");
+    let dst = init(b.path());
+    let file = out.path().join("main.bundle");
+    ops::create_bundle(&src, &file, &["refs/heads/main".to_string()]).unwrap();
+    let heads = ops::bundle_heads(&dst, &file).unwrap();
+    assert!(heads.iter().any(|(_, r)| r == "refs/heads/main"));
+    ops::apply_bundle(&dst, &file, "refs/heads/main", "imported").unwrap();
+    assert_eq!(ops::rev_parse(&dst, "imported").unwrap(), ops::rev_parse(&src, "main").unwrap());
+
+    // A bare commit bundles through a temporary ref that is cleaned up afterwards.
+    let file2 = out.path().join("c1.bundle");
+    let c1 = ops::rev_parse(&src, "HEAD~1").unwrap();
+    ops::create_bundle_at(&src, &file2, &c1, None, "bundle-c1").unwrap();
+    assert!(src.read(&["for-each-ref", "refs/heads/tailgit-bundle-tmp"]).unwrap().trim().is_empty());
+    let heads = ops::bundle_heads(&dst, &file2).unwrap();
+    assert_eq!(heads[0].1, "refs/heads/tailgit-bundle-tmp/bundle-c1");
+}

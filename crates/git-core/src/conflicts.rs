@@ -126,6 +126,10 @@ pub fn load(git: &Git, path: &str) -> Result<ConflictFile> {
             format!("Yours ({})", head_label(git, "HEAD")),
             "Revert".to_string(),
         ),
+        RepoState::ApplyingPatch => (
+            format!("Yours ({})", head_label(git, "HEAD")),
+            "Patch".to_string(),
+        ),
         RepoState::Normal => ("Yours".to_string(), "Theirs".to_string()),
     };
     Ok(ConflictFile {

@@ -361,5 +361,21 @@ fn quick_create(ui: &mut egui::Ui, view: &mut RepoView) {
             view.dialog = Some(stash_dialog());
             ui.close();
         }
+        ui.separator();
+        let normal = view.state == git_core::repo_state::RepoState::Normal;
+        if ui.add_enabled(!busy && normal, egui::Button::new(item("\u{f0c5}", sys::blue(dark), "Apply Patch\u{2026}"))).clicked() {
+            ui.close();
+            if let Some(d) = ui::patch::apply_patch_dialog() {
+                view.dialog = Some(d);
+            }
+        }
+        if ui.add_enabled(!busy, egui::Button::new(item("\u{f187}", sys::blue(dark), "Apply Bundle\u{2026}"))).clicked() {
+            ui.close();
+            match ui::patch::apply_bundle_dialog(&view.jobs.git) {
+                Ok(Some(d)) => view.dialog = Some(d),
+                Ok(None) => {}
+                Err(e) => view.notify(false, e),
+            }
+        }
     });
 }

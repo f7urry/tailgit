@@ -600,6 +600,7 @@ pub fn continue_buttons(ui: &mut egui::Ui, state: RepoState, busy: bool, op: &mu
             RepoState::Rebasing => vec![("Abort Rebase", Op::RebaseAbort), ("Skip Commit", Op::RebaseSkip)],
             RepoState::CherryPicking => vec![("Abort Cherry-Pick", Op::CherryPickAbort), ("Skip", Op::CherryPickSkip)],
             RepoState::Reverting => vec![("Abort Revert", Op::RevertAbort)],
+            RepoState::ApplyingPatch => vec![("Abort Patch", Op::AmAbort), ("Skip Patch", Op::AmSkip)],
             RepoState::Normal => vec![],
         };
         for (label, o) in aborts {
@@ -613,6 +614,7 @@ pub fn continue_buttons(ui: &mut egui::Ui, state: RepoState, busy: bool, op: &mu
             RepoState::Rebasing => ("Continue Rebase", Some(Op::RebaseContinue)),
             RepoState::CherryPicking => ("Continue Cherry-Pick", Some(Op::CherryPickContinue)),
             RepoState::Reverting => ("Continue Revert", Some(Op::RevertContinue)),
+            RepoState::ApplyingPatch => ("Continue Patch", Some(Op::AmContinue)),
             RepoState::Normal => ("", None),
         };
         if let Some(o) = o {

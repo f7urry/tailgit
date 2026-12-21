@@ -77,6 +77,44 @@ pub struct Refs {
     pub remote: Vec<Branch>,
     pub tags: Vec<Tag>,
     pub remotes: Vec<String>,
+    pub remote_info: Vec<Remote>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Remote {
+    pub name: String,
+    pub url: String,
+    pub push_url: Option<String>,
+}
+
+/// Parses `git remote -v` (`name\turl (fetch|push)`).
+pub fn parse_remote_v(text: &str) -> Vec<Remote> {
+    let mut out: Vec<Remote> = Vec::new();
+    for line in text.lines() {
+        let Some((name, rest)) = line.split_once('\t') else { continue };
+        let (url, kind) = match rest.rsplit_once(' ') {
+            Some((u, k)) => (u.trim(), k),
+            None => continue,
+        };
+        let idx = match out.iter().position(|r| r.name == name) {
+            Some(i) => i,
+            None => {
+                out.push(Remote { name: name.to_string(), url: String::new(), push_url: None });
+                out.len() - 1
+            }
+        };
+        match kind {
+            "(fetch)" => out[idx].url = url.to_string(),
+            "(push)" => out[idx].push_url = Some(url.to_string()),
+            _ => {}
+        }
+    }
+    for r in &mut out {
+        if r.push_url.as_deref() == Some(r.url.as_str()) {
+            r.push_url = None;
+        }
+    }
+    out
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -136,12 +174,14 @@ pub fn read_refs(git: &Git) -> Result<Refs> {
     refs.0.sort_by(|a, b| a.name.cmp(&b.name));
     refs.1.sort_by(|a, b| a.name.cmp(&b.name));
     refs.2.sort_by(|a, b| a.name.cmp(&b.name));
+    let remote_info = parse_remote_v(&git.read(&["remote", "-v"]).unwrap_or_default());
     Ok(Refs {
         head,
         local: refs.0,
         remote: refs.1,
         tags: refs.2,
         remotes,
+        remote_info,
     })
 }
 

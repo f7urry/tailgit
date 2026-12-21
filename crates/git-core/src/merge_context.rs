@@ -261,6 +261,16 @@ pub fn read(git: &Git, conflicted_files: usize) -> MergeContext {
                 right_title: vec![plain(format!("Changes from {theirs_col} {h}"))],
             }
         }
+        RepoState::ApplyingPatch => MergeContext {
+            state,
+            reversed: false,
+            description: vec![plain("Conflicts while applying patch onto "), bold(&cur)],
+            commit_message: git_file(git, "rebase-apply/final-commit").filter(|m| !m.is_empty()),
+            yours_column: format!("Yours ({cur})"),
+            theirs_column: "Theirs (patch)".into(),
+            left_title: vec![plain("Local Changes")],
+            right_title: vec![plain("Changes from patch")],
+        },
         RepoState::Normal => MergeContext {
             state,
             reversed: false,
