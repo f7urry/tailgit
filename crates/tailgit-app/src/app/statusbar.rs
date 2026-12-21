@@ -63,6 +63,15 @@ pub(super) fn status_bar(ui: &mut egui::Ui, view: &mut RepoView, dark: bool, sho
             if output.on_hover_text("Toggle the Git output console").clicked() {
                 view.show_output = !view.show_output;
             }
+            if view.show_output {
+                let export = ui.add_enabled(
+                    !view.output.is_empty(),
+                    egui::Button::new(RichText::new("Export").size(11.5).color(secondary)).frame(false),
+                );
+                if export.on_hover_text("Save the Git output to a text file").clicked() {
+                    export_output(view);
+                }
+            }
             if let Some((ok, text, _)) = &view.notice {
                 let color = if *ok { crate::theme::sys::green(ui.visuals().dark_mode) } else { crate::theme::sys::red(ui.visuals().dark_mode) };
                 ui.label(RichText::new(text).color(color));
@@ -138,4 +147,30 @@ pub(super) fn status_bar(ui: &mut egui::Ui, view: &mut RepoView, dark: bool, sho
     }
 
 
+}
+
+/// Plain-text form of the Output panel.
+fn output_text(view: &RepoView) -> String {
+    let mut s = String::new();
+    for e in &view.output {
+        s.push_str(&format!("{}  {}\n", e.time.format("%Y-%m-%d %H:%M:%S"), e.title));
+        if !e.text.is_empty() {
+            for line in e.text.lines() {
+                s.push_str("    ");
+                s.push_str(line);
+                s.push('\n');
+            }
+        }
+    }
+    s
+}
+
+/// Asks for a file and writes the Output panel to it.
+fn export_output(view: &mut RepoView) {
+    let name = format!("{}-git-output-{}.txt", view.name, chrono::Local::now().format("%Y%m%d-%H%M%S"));
+    let Some(path) = rfd::FileDialog::new().add_filter("Text", &["txt"]).set_file_name(name).save_file() else { return };
+    match std::fs::write(&path, output_text(view)) {
+        Ok(()) => view.notify(true, format!("Output exported to {}", path.display())),
+        Err(e) => view.notify(false, format!("Export failed: {e}")),
+    }
 }
