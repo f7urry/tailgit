@@ -149,7 +149,21 @@ pub struct DiffView {
     pub selected: std::collections::BTreeSet<git_core::partial::LineKey>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum EntryKind {
+    /// Summary of a finished operation.
+    Op,
+    /// One git command (verbose output).
+    Command,
+    BatchBegin,
+    BatchEnd,
+}
+
+/// Most entries kept in the Output panel.
+const OUTPUT_MAX: usize = 2000;
+
 pub struct OutputEntry {
+    pub kind: EntryKind,
     pub title: String,
     pub ok: bool,
     pub text: String,
@@ -201,6 +215,8 @@ pub struct RepoView {
     pub progress: String,
     pub output: Vec<OutputEntry>,
     pub show_output: bool,
+    /// Mirrors Settings > Verbose git output; read by the git trace sink.
+    pub verbose: std::sync::Arc<std::sync::atomic::AtomicBool>,
     pub notice: Option<(bool, String, Instant)>,
     /// Set after a successful "Drop Commit"; enables the status bar Undo button.
     pub last_drop: Option<DropUndo>,
@@ -224,7 +240,10 @@ impl RepoView {
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| root.clone());
+        let verbose = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        crate::jobs::install_trace(&git, tx.clone(), ctx.clone(), verbose.clone());
         let mut view = RepoView {
+            verbose,
             jobs: Jobs::new(git, tx, ctx.clone()),
             rx,
             _watcher: watcher,
@@ -812,6 +831,42 @@ impl RepoView {
                 }
             },
             Msg::Progress(line) => self.progress = line,
+            Msg::GitTrace(lines) => {
+                use crate::jobs::TraceLine;
+                let now = chrono::Local::now();
+                for l in lines {
+                    let entry = match l {
+                        TraceLine::Command(e) => {
+                            let mut text = e.stdout.trim_end().to_string();
+                            let err = e.stderr.trim_end();
+                            if !err.is_empty() {
+                                if !text.is_empty() {
+                                    text.push('\n');
+                                }
+                                text.push_str(err);
+                            }
+                            OutputEntry {
+                                kind: EntryKind::Command,
+                                title: format!("$ git {}  (exit {}, {} ms)", e.args.join(" "), e.code, e.elapsed.as_millis()),
+                                ok: e.code == 0,
+                                text,
+                                time: now,
+                            }
+                        }
+                        TraceLine::BatchBegin(t) => OutputEntry { kind: EntryKind::BatchBegin, title: format!("\u{25B6} BEGIN {t}"), ok: true, text: String::new(), time: now },
+                        TraceLine::BatchEnd { title, ok, elapsed } => OutputEntry {
+                            kind: EntryKind::BatchEnd,
+                            title: format!("\u{25A0} END {title} \u{2014} {} ({} ms)", if ok { "ok" } else { "failed" }, elapsed.as_millis()),
+                            ok,
+                            text: String::new(),
+                            time: now,
+                        },
+                    };
+                    self.output.push(entry);
+                }
+                let extra = self.output.len().saturating_sub(OUTPUT_MAX);
+                self.output.drain(..extra);
+            }
             Msg::OpDone { op, result } => {
                 self.busy = None;
                 self.progress.clear();
@@ -821,6 +876,7 @@ impl RepoView {
                     Ok(s) | Err(s) => s.trim().to_string(),
                 };
                 self.output.push(OutputEntry {
+                    kind: EntryKind::Op,
                     title: title.clone(),
                     ok,
                     text: text.clone(),

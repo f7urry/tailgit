@@ -54,6 +54,38 @@ pub struct Overview {
     pub last_fetch: Option<i64>,
 }
 
+/// One verbose Output entry produced off the UI thread.
+pub enum TraceLine {
+    Command(git_core::runner::TraceEvent),
+    BatchBegin(String),
+    BatchEnd { title: String, ok: bool, elapsed: std::time::Duration },
+}
+
+thread_local! {
+    /// Commands collected while an operation runs on this thread.
+    static BATCH: std::cell::RefCell<Option<Vec<git_core::runner::TraceEvent>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Sends every git command to the Output panel while `verbose` is set.
+pub fn install_trace(git: &Git, tx: Sender<Msg>, ctx: egui::Context, verbose: std::sync::Arc<std::sync::atomic::AtomicBool>) {
+    git.set_trace(Some(std::sync::Arc::new(move |e: &git_core::runner::TraceEvent| {
+        if !verbose.load(std::sync::atomic::Ordering::Relaxed) {
+            return;
+        }
+        let batched = BATCH.with(|b| match b.borrow_mut().as_mut() {
+            Some(v) => {
+                v.push(e.clone());
+                true
+            }
+            None => false,
+        });
+        if !batched {
+            let _ = tx.send(Msg::GitTrace(vec![TraceLine::Command(e.clone())]));
+            ctx.request_repaint();
+        }
+    })));
+}
+
 pub enum Msg {
     Log {
         generation: u64,
@@ -93,6 +125,8 @@ pub enum Msg {
     /// Conflicts dialog contents: description and unmerged files.
     ConflictInfo(Result<(MergeContext, Vec<UnmergedPath>), String>),
     Progress(String),
+    /// Verbose output lines (git commands and batch markers).
+    GitTrace(Vec<TraceLine>),
     OpDone {
         op: Op,
         result: Result<String, String>,
@@ -230,7 +264,22 @@ impl Jobs {
             let mut progress = |line: &str| {
                 let _ = progress_tx.send(Msg::Progress(line.to_string()));
             };
+            let started = std::time::Instant::now();
+            BATCH.with(|b| *b.borrow_mut() = Some(Vec::new()));
             let result = op.clone().run(git, &mut progress).map_err(|e| e.output());
+            let cmds = BATCH.with(|b| b.borrow_mut().take()).unwrap_or_default();
+            if !cmds.is_empty() {
+                let mut lines = Vec::new();
+                let multi = cmds.len() > 1;
+                if multi {
+                    lines.push(TraceLine::BatchBegin(op.title()));
+                }
+                lines.extend(cmds.into_iter().map(TraceLine::Command));
+                if multi {
+                    lines.push(TraceLine::BatchEnd { title: op.title(), ok: result.is_ok(), elapsed: started.elapsed() });
+                }
+                let _ = tx.send(Msg::GitTrace(lines));
+            }
             let _ = tx.send(Msg::OpDone { op, result });
         });
     }

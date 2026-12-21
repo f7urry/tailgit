@@ -72,6 +72,41 @@ pub fn auth_failure_host(output: &str) -> Option<String> {
     (!host.is_empty()).then(|| host.to_string())
 }
 
+/// One finished git invocation, reported to the trace sink (verbose output).
+#[derive(Debug, Clone)]
+pub struct TraceEvent {
+    pub args: Vec<String>,
+    pub code: i32,
+    pub stdout: String,
+    pub stderr: String,
+    pub elapsed: std::time::Duration,
+}
+
+/// Callback receiving every git invocation.
+pub type TraceFn = Arc<dyn Fn(&TraceEvent) + Send + Sync>;
+
+#[derive(Clone, Default)]
+struct TraceSink(Arc<Mutex<Option<TraceFn>>>);
+
+impl std::fmt::Debug for TraceSink {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("TraceSink")
+    }
+}
+
+const TRACE_MAX: usize = 8 * 1024;
+
+fn trace_text(s: &str) -> String {
+    if s.len() <= TRACE_MAX {
+        return s.to_string();
+    }
+    let mut end = TRACE_MAX;
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}\n… ({} more bytes)", &s[..end], s.len() - end)
+}
+
 /// A git repository handle. Cheap to clone; safe to share between threads.
 #[derive(Debug, Clone)]
 pub struct Git {
@@ -81,6 +116,7 @@ pub struct Git {
     /// Serializes write commands, mirroring git4idea's per-repo write lock.
     write_lock: Arc<Mutex<()>>,
     creds: Arc<Mutex<Option<Credentials>>>,
+    trace: TraceSink,
 }
 
 /// Whether a command only reads repository state.
@@ -107,6 +143,7 @@ impl Git {
             executable,
             write_lock: Arc::new(Mutex::new(())),
             creds: Arc::new(Mutex::new(None)),
+            trace: TraceSink::default(),
         };
         let out = probe.exec(
             &["rev-parse", "--show-toplevel", "--absolute-git-dir"],
@@ -130,6 +167,7 @@ impl Git {
             executable: probe.executable,
             write_lock: probe.write_lock,
             creds: probe.creds,
+            trace: probe.trace,
         })
     }
 
@@ -151,6 +189,24 @@ impl Git {
     pub fn save_credentials(&self, c: &Credentials) -> Result<String> {
         let input = format!("protocol=https\nhost={}\nusername={}\npassword={}\n\n", c.host, c.user, c.secret);
         self.write_stdin(&["credential", "approve"], input.as_bytes())
+    }
+
+    /// Installs (or removes) a callback that receives every git invocation.
+    pub fn set_trace(&self, sink: Option<TraceFn>) {
+        *self.trace.0.lock().unwrap_or_else(|e| e.into_inner()) = sink;
+    }
+
+    fn emit(&self, args: &[&str], out: &GitOutput, started: std::time::Instant) {
+        let sink = self.trace.0.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if let Some(sink) = sink {
+            sink(&TraceEvent {
+                args: args.iter().map(|a| a.to_string()).collect(),
+                code: out.code,
+                stdout: trace_text(&out.stdout_str()),
+                stderr: trace_text(&out.stderr),
+                elapsed: started.elapsed(),
+            });
+        }
     }
 
     pub fn root(&self) -> &Path {
@@ -205,6 +261,7 @@ impl Git {
             Access::Write => Some(self.write_lock.lock().unwrap_or_else(|e| e.into_inner())),
             Access::Read => None,
         };
+        let started = std::time::Instant::now();
         let mut cmd = self.command(args, access);
         if stdin.is_some() {
             cmd.stdin(Stdio::piped());
@@ -219,11 +276,13 @@ impl Git {
             });
         }
         let out = child.wait_with_output().map_err(GitError::Spawn)?;
-        Ok(GitOutput {
+        let out = GitOutput {
             code: out.status.code().unwrap_or(-1),
             stdout: out.stdout,
             stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
-        })
+        };
+        self.emit(args, &out, started);
+        Ok(out)
     }
 
     /// Runs a read command and returns stdout, failing on non-zero exit.
@@ -258,6 +317,7 @@ impl Git {
         mut on_progress: impl FnMut(&str),
     ) -> Result<String> {
         let _guard = self.write_lock.lock().unwrap_or_else(|e| e.into_inner());
+        let started = std::time::Instant::now();
         let mut child = self
             .command(args, Access::Write)
             .spawn()
@@ -298,6 +358,7 @@ impl Git {
             stdout: stdout_reader.join().unwrap_or_default(),
             stderr: clean_progress(&String::from_utf8_lossy(&all_err)),
         };
+        self.emit(args, &out, started);
         check(args, out).map(|o| o.combined())
     }
 }

@@ -169,6 +169,7 @@ impl eframe::App for TailApp {
         }
         self.layout = lay;
         view.auto_apply_non_conflicting = settings.merge_auto_apply;
+        view.verbose.store(settings.verbose_git, std::sync::atomic::Ordering::Relaxed);
         ui::folder_panel::show_quick_open(&ctx, view, settings);
         ui::conflicts::show(&ctx, view, settings);
         ui::dialogs::show(&ctx, view);

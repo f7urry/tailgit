@@ -599,6 +599,14 @@ fn general_card(ui: &mut egui::Ui, s: &mut Settings) {
                 });
             });
         });
+        hairline(ui);
+        ui.horizontal(|ui| {
+            title(ui, "Output", "Git command log");
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                check(ui, &mut s.verbose_git, "Verbose git output")
+                    .on_hover_text("Log every git command the app runs, with its output, in the Output panel. Operations that run several commands are wrapped in BEGIN / END.");
+            });
+        });
     });
 }
 
@@ -656,6 +664,7 @@ fn reset_defaults(s: &mut Settings) {
     s.pull_merge = d.pull_merge;
     s.pull_rebase = d.pull_rebase;
     s.pull_ff = d.pull_ff;
+    s.verbose_git = d.verbose_git;
 }
 
 fn snapshot(s: &Settings) -> impl PartialEq {
@@ -664,7 +673,7 @@ fn snapshot(s: &Settings) -> impl PartialEq {
         (s.ui_font.clone(), s.ui_font_size, s.text_hinting, s.text_subpixel, s.ui_font_weight),
         (s.diff_font_size, s.diff_marks, s.sort_topo, s.side_by_side, s.recent_limit),
         (s.merge_auto_apply, s.label_position, s.label_style, s.branch_click_split, s.split_orientation),
-        (s.pull_merge, s.pull_rebase, s.pull_ff),
+        (s.pull_merge, s.pull_rebase, s.pull_ff, s.verbose_git),
         (s.tag_position, s.tag_style, s.ref_columns),
         (s.editor_light_scheme.clone(), s.editor_dark_scheme.clone()),
     )

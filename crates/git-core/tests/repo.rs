@@ -666,3 +666,22 @@ fn bundle_round_trip() {
     let heads = ops::bundle_heads(&dst, &file2).unwrap();
     assert_eq!(heads[0].1, "refs/heads/tailgit-bundle-tmp/bundle-c1");
 }
+
+#[test]
+fn trace_sink_receives_each_command() {
+    let dir = tempfile::tempdir().unwrap();
+    let git = init(dir.path());
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let s = seen.clone();
+    git.set_trace(Some(std::sync::Arc::new(move |e: &git_core::runner::TraceEvent| {
+        s.lock().unwrap().push((e.args.join(" "), e.code));
+    })));
+    git.read(&["rev-parse", "--is-inside-work-tree"]).unwrap();
+    let _ = git.read(&["rev-parse", "--verify", "no-such-ref"]);
+    git.set_trace(None);
+    git.read(&["status"]).unwrap();
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 2);
+    assert_eq!(seen[0], ("rev-parse --is-inside-work-tree".to_string(), 0));
+    assert_ne!(seen[1].1, 0);
+}

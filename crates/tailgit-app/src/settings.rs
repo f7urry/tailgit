@@ -30,6 +30,9 @@ pub struct Settings {
     pub pull_rebase: bool,
     #[serde(default = "yes")]
     pub pull_ff: bool,
+    /// Log every git command (with its output) to the Output panel.
+    #[serde(default)]
+    pub verbose_git: bool,
     /// Conflicts dialog: "Group by directory".
     #[serde(default)]
     pub conflicts_group_by_dir: bool,
@@ -433,6 +436,7 @@ mod tests {
         assert_eq!(s.log_columns.visible, [true, false, true]);
         assert_eq!(s.tag_position, LabelPosition::Bottom);
         assert_eq!(s.tag_style, TagStyle::Colorful);
+        assert!(!s.verbose_git);
         assert_eq!((s.editor_light_scheme.as_str(), s.editor_dark_scheme.as_str()), ("IntelliJ Light", "Darcula"));
     }
 

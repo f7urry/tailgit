@@ -109,6 +109,20 @@ pub(super) fn status_bar(ui: &mut egui::Ui, view: &mut RepoView, dark: bool, sho
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
                         for e in &view.output {
+                            use crate::repo::EntryKind;
+                            if e.kind == EntryKind::Command {
+                                let c = if e.ok { crate::theme::var(dark, "text-secondary") } else { crate::theme::sys::red(dark) };
+                                ui.label(RichText::new(format!("{}  {}", e.time.format("%H:%M:%S"), e.title)).monospace().size(12.0).color(c));
+                                if !e.text.is_empty() {
+                                    ui.label(RichText::new(&e.text).monospace().size(11.5).color(crate::theme::var(dark, "text-secondary")));
+                                }
+                                continue;
+                            }
+                            if matches!(e.kind, EntryKind::BatchBegin | EntryKind::BatchEnd) {
+                                let c = if e.ok { crate::theme::var(dark, "text-primary") } else { crate::theme::sys::red(dark) };
+                                ui.label(RichText::new(format!("{}  {}", e.time.format("%H:%M:%S"), e.title)).monospace().strong().size(12.0).color(c));
+                                continue;
+                            }
                             let color = if e.ok { crate::theme::sys::green(ui.visuals().dark_mode) } else { crate::theme::sys::red(ui.visuals().dark_mode) };
                             ui.label(
                                 RichText::new(format!("{}  {}", e.time.format("%H:%M:%S"), e.title))
