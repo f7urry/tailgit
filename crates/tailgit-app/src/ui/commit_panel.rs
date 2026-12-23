@@ -15,6 +15,8 @@ enum Action {
     Op(Op),
     Dialog(Dialog),
     Diff(StatusEntry, bool),
+    Edit(String),
+    Compare(StatusEntry, bool),
     Resolve,
     Amend(bool),
 }
@@ -26,6 +28,7 @@ pub fn show(ui: &mut egui::Ui, view: &mut RepoView, settings: &mut Settings) {
     let unstaged: Vec<StatusEntry> = view.status.iter().filter(|e| e.is_unstaged()).cloned().collect();
     let untracked: Vec<StatusEntry> = view.status.iter().filter(|e| e.is_untracked()).cloned().collect();
     let selection = view.commit_selection.clone();
+    let root = view.root.clone();
     let busy = view.busy.is_some();
 
     if let Some(e) = &view.status_error {
@@ -260,9 +263,9 @@ pub fn show(ui: &mut egui::Ui, view: &mut RepoView, settings: &mut Settings) {
                         }
                     });
                 }
-                section(ui, "Staged Changes", "st_staged", &keep(&staged), true, tree, force, &selection, &mut actions);
-                section(ui, "Changes", "st_unstaged", &keep(&unstaged), false, tree, force, &selection, &mut actions);
-                section(ui, "Unversioned Files", "st_untracked", &keep(&untracked), false, tree, force, &selection, &mut actions);
+                section(ui, "Staged Changes", "st_staged", &keep(&staged), true, tree, force, &root, &selection, &mut actions);
+                section(ui, "Changes", "st_unstaged", &keep(&unstaged), false, tree, force, &root, &selection, &mut actions);
+                section(ui, "Unversioned Files", "st_untracked", &keep(&untracked), false, tree, force, &root, &selection, &mut actions);
                 if view.status.is_empty() {
                     ui.weak("Nothing to commit, working tree clean");
                 }
@@ -275,6 +278,8 @@ pub fn show(ui: &mut egui::Ui, view: &mut RepoView, settings: &mut Settings) {
             Action::Op(op) => view.run(op),
             Action::Dialog(d) => view.dialog = Some(d),
             Action::Diff(e, staged) => view.open_status_diff(&e, staged),
+            Action::Edit(path) => view.open_in_editor(&path),
+            Action::Compare(e, staged) => view.open_compare_dialog_for(&e, staged),
             Action::Resolve => view.open_conflicts(),
             Action::Amend(on) => {
                 view.amend = on;
@@ -295,6 +300,7 @@ fn section(
     staged: bool,
     tree: bool,
     force: Option<bool>,
+    repo_root: &str,
     selection: &Option<(bool, String)>,
     actions: &mut Vec<Action>,
 ) {
@@ -317,25 +323,25 @@ fn section(
         .body(|ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             if tree {
-                let mut root = Node::default();
+                let mut nodes = Node::default();
                 for e in entries {
-                    root.insert(e);
+                    nodes.insert(e);
                 }
-                root.compact();
+                nodes.compact();
                 if let Some(open) = force {
-                    root.set_open_all(ui.ctx(), id, "", open);
+                    nodes.set_open_all(ui.ctx(), id, "", open);
                 }
-                tree_rows(ui, &root, id, "", staged, selection, actions);
+                tree_rows(ui, &nodes, id, "", staged, repo_root, selection, actions);
             } else {
                 for e in entries {
-                    file_row(ui, e, staged, selection, true, actions);
+                    file_row(ui, e, staged, repo_root, selection, true, actions);
                 }
             }
         });
 }
 
 /// One changed file: stage checkbox, status letter + name (+ dimmed dir), click → diff, context menu.
-fn file_row(ui: &mut egui::Ui, e: &StatusEntry, staged: bool, selection: &Option<(bool, String)>, show_dir: bool, actions: &mut Vec<Action>) {
+fn file_row(ui: &mut egui::Ui, e: &StatusEntry, staged: bool, repo_root: &str, selection: &Option<(bool, String)>, show_dir: bool, actions: &mut Vec<Action>) {
     let dark = ui.visuals().dark_mode;
     let code = if staged { e.index } else { e.worktree };
     let sel = selection.as_ref() == Some(&(staged, e.path.clone()));
@@ -356,7 +362,7 @@ fn file_row(ui: &mut egui::Ui, e: &StatusEntry, staged: bool, selection: &Option
             if r.clicked() {
                 actions.push(Action::Diff(e.clone(), staged));
             }
-            r.context_menu(|ui| entry_menu(ui, e, staged, actions));
+            r.context_menu(|ui| entry_menu(ui, e, staged, repo_root, actions));
         });
     });
     let rr = row.response.rect;
@@ -418,12 +424,14 @@ fn dir_id(section: &str, dir: &str) -> egui::Id {
     egui::Id::unique(("commit_tree_dir", section, dir))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn tree_rows(
     ui: &mut egui::Ui,
     node: &Node,
     id: &str,
     prefix: &str,
     staged: bool,
+    repo_root: &str,
     selection: &Option<(bool, String)>,
     actions: &mut Vec<Action>,
 ) {
@@ -445,10 +453,10 @@ fn tree_rows(
                 ui.label(RichText::new(name).color(crate::theme::var(dark, "text-primary")));
                 ui.label(RichText::new(paths.len().to_string()).size(11.0).color(muted));
             })
-            .body(|ui| tree_rows(ui, child, id, &full, staged, selection, actions));
+            .body(|ui| tree_rows(ui, child, id, &full, staged, repo_root, selection, actions));
     }
     for e in &node.files {
-        file_row(ui, e, staged, selection, false, actions);
+        file_row(ui, e, staged, repo_root, selection, false, actions);
     }
 }
 
@@ -509,11 +517,20 @@ pub fn design_button(ui: &mut egui::Ui, icon: &str, label: &str, kind: BtnKind, 
     .inner
 }
 
-fn entry_menu(ui: &mut egui::Ui, e: &StatusEntry, staged: bool, actions: &mut Vec<Action>) {
+fn entry_menu(ui: &mut egui::Ui, e: &StatusEntry, staged: bool, repo_root: &str, actions: &mut Vec<Action>) {
     ui.spacing_mut().button_padding = egui::vec2(14.0, 6.0);
     let paths = vec![e.path.clone()];
     if ui.button("Show Diff").clicked() {
         actions.push(Action::Diff(e.clone(), staged));
+        ui.close();
+    }
+    let on_disk = std::path::Path::new(repo_root).join(&e.path).is_file();
+    if ui.add_enabled(on_disk, egui::Button::new("Open in Editor")).clicked() {
+        actions.push(Action::Edit(e.path.clone()));
+        ui.close();
+    }
+    if ui.button("Compare with Other Commit…").clicked() {
+        actions.push(Action::Compare(e.clone(), staged));
         ui.close();
     }
     if staged {

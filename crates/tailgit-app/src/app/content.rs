@@ -81,6 +81,8 @@ pub(super) fn tab_panels(
             }
             if view.diff.is_some() {
                 let mut keep = true;
+                let mut action = None;
+                let header = view.diff_header();
                 egui::Panel::bottom("log_diff")
                     .frame(isl((3, 3, 3, 3)))
                     .show_separator_line(true)
@@ -88,8 +90,9 @@ pub(super) fn tab_panels(
                     .default_size(320.0)
                     .show(ui, |ui| {
                         let mut sbs = settings.side_by_side;
-                        let out = ui::diff_view::show(ui, view.diff.as_mut().expect("diff"), &mut sbs, true);
+                        let out = ui::diff_view::show(ui, view.diff.as_mut().expect("diff"), &mut sbs, true, &header);
                         keep = out.keep;
+                        action = out.action;
                         if sbs != settings.side_by_side {
                             settings.side_by_side = sbs;
                             settings.save();
@@ -97,6 +100,9 @@ pub(super) fn tab_panels(
                     });
                 if !keep {
                     view.diff = None;
+                }
+                if let Some(a) = action {
+                    view.apply_diff_action(a);
                 }
             }
             if view.split.is_some() {
@@ -133,6 +139,7 @@ pub(super) fn tab_panels(
                     .show(ui, |ui| list(ui, view, settings));
             }
             let mut action = None;
+            let header = view.diff_header();
             if lay != PaneLayout::Center {
             egui::CentralPanel::default()
                 .frame(isl((if lay == PaneLayout::Right { 6 } else { 3 }, 6, 0, 3)))
@@ -140,7 +147,7 @@ pub(super) fn tab_panels(
                     match &mut view.diff {
                         Some(d) => {
                             let mut sbs = settings.side_by_side;
-                            action = ui::diff_view::show(ui, d, &mut sbs, false).action;
+                            action = ui::diff_view::show(ui, d, &mut sbs, false, &header).action;
                             if sbs != settings.side_by_side {
                                 settings.side_by_side = sbs;
                                 settings.save();
@@ -152,10 +159,8 @@ pub(super) fn tab_panels(
                     }
                 });
             }
-            match action {
-                Some(ui::diff_view::DiffAction::Run(op)) => view.run(op),
-                Some(ui::diff_view::DiffAction::Confirm(d)) => view.dialog = Some(d),
-                None => {}
+            if let Some(a) = action {
+                view.apply_diff_action(a);
             }
         }
         Tab::Folder if lay == PaneLayout::Right => {

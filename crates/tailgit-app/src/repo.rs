@@ -15,6 +15,7 @@ use crate::jobs::{DiffData, DiffRequest, Jobs, LogData, Msg, Overview};
 use crate::ops::Op;
 use crate::ui::conflicts::{ConflictsDialog, MergeEditor};
 use crate::ui::dialogs::Dialog;
+use crate::ui::diff_view::{DiffAction, HeaderCtx};
 use crate::ui::folder_panel::FolderState;
 
 pub const PAGE: usize = 50_000;
@@ -558,6 +559,57 @@ impl RepoView {
         });
     }
 
+    /// Opens the working copy of `path` (repo-relative) in the built-in editor on the Folder tab.
+    pub fn open_in_editor(&mut self, path: &str) {
+        self.tab = Tab::Folder;
+        self.folder.ensure_loaded();
+        self.folder.request_open_file(std::path::Path::new(&self.root).join(path));
+    }
+
+    /// Asks which commit to diff a working tree entry against.
+    pub fn open_compare_dialog_for(&mut self, entry: &StatusEntry, staged: bool) {
+        self.commit_selection = Some((staged, entry.path.clone()));
+        let old_path = entry.orig_path.as_deref().unwrap_or(&entry.path);
+        self.open_compare_dialog(&entry.path, old_path);
+    }
+
+    fn open_compare_dialog(&mut self, path: &str, old_path: &str) {
+        self.dialog = Some(Dialog::CompareCommit {
+            path: path.to_string(),
+            old_path: old_path.to_string(),
+            filter: String::new(),
+            commits: None,
+        });
+        self.jobs.load_compare_commits();
+    }
+
+    /// State for the buttons in the diff header.
+    pub fn diff_header(&self) -> HeaderCtx {
+        HeaderCtx {
+            on_disk: self.diff.as_ref().is_some_and(|d| std::path::Path::new(&self.root).join(&d.request.new_path).is_file()),
+        }
+    }
+
+    /// Runs what was clicked in the diff view.
+    pub fn apply_diff_action(&mut self, action: DiffAction) {
+        match action {
+            DiffAction::Run(op) => self.run(op),
+            DiffAction::Confirm(d) => self.dialog = Some(d),
+            DiffAction::OpenInEditor => {
+                if let Some(path) = self.diff.as_ref().map(|d| d.request.new_path.clone()) {
+                    self.open_in_editor(&path);
+                }
+            }
+            DiffAction::Compare => {
+                let Some(r) = self.diff.as_ref().map(|d| d.request.clone()) else { return };
+                // An uncommitted rename is still under its old name in history.
+                let uncommitted = matches!(r.new, Source::Index | Source::WorkTree);
+                let old_path = if uncommitted { &r.old_path } else { &r.new_path };
+                self.open_compare_dialog(&r.new_path, old_path);
+            }
+        }
+    }
+
     /// Diff of a working tree entry. `staged` selects HEAD↔index, otherwise index↔work tree.
     pub fn open_status_diff(&mut self, entry: &StatusEntry, staged: bool) {
         self.commit_selection = Some((staged, entry.path.clone()));
@@ -750,6 +802,11 @@ impl RepoView {
                     if *r == rev {
                         *files = Some(result);
                     }
+                }
+            }
+            Msg::CompareCommits(result) => {
+                if let Some(Dialog::CompareCommit { commits, .. }) = &mut self.dialog {
+                    *commits = Some(result);
                 }
             }
             Msg::Diff { request, result } => {

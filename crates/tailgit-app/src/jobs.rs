@@ -86,6 +86,9 @@ pub fn install_trace(git: &Git, tx: Sender<Msg>, ctx: egui::Context, verbose: st
     })));
 }
 
+/// How far back the compare dialog lists commits.
+const COMPARE_COMMITS: usize = 500;
+
 pub enum Msg {
     Log {
         generation: u64,
@@ -109,6 +112,7 @@ pub enum Msg {
         rev: String,
         result: Result<Vec<FileChange>, String>,
     },
+    CompareCommits(Result<Vec<Commit>, String>),
     Status(Result<(Vec<StatusEntry>, RepoState), String>),
     /// Workspace overview numbers, loaded with the status.
     Overview(Overview),
@@ -206,6 +210,15 @@ impl Jobs {
         self.spawn(move |git, tx| {
             let result = git_core::log::read_worktree_changes(git, &rev).map_err(|e| e.to_string());
             let _ = tx.send(Msg::WorktreeDiff { rev, result });
+        });
+    }
+
+    /// Recent commits of the checked out branch, for the compare dialog.
+    pub fn load_compare_commits(&self) {
+        self.spawn(|git, tx| {
+            let filter = LogFilter { revisions: vec!["HEAD".into()], max_count: Some(COMPARE_COMMITS), ..Default::default() };
+            let result = git_core::log::read_log(git, &filter).map_err(|e| e.to_string());
+            let _ = tx.send(Msg::CompareCommits(result));
         });
     }
 

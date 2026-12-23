@@ -61,6 +61,15 @@ fn line_key(line: &DiffLine) -> Option<LineKey> {
 pub enum DiffAction {
     Run(Op),
     Confirm(Dialog),
+    OpenInEditor,
+    /// Pick a commit to diff the shown file against.
+    Compare,
+}
+
+/// What the header buttons need to know beyond the diff itself.
+pub struct HeaderCtx {
+    /// The shown file exists in the working tree.
+    pub on_disk: bool,
 }
 
 pub struct DiffOutcome {
@@ -69,7 +78,7 @@ pub struct DiffOutcome {
     pub action: Option<DiffAction>,
 }
 
-pub fn show(ui: &mut egui::Ui, diff: &mut DiffView, side_by_side: &mut bool, closable: bool) -> DiffOutcome {
+pub fn show(ui: &mut egui::Ui, diff: &mut DiffView, side_by_side: &mut bool, closable: bool, header: &HeaderCtx) -> DiffOutcome {
     let mut out = DiffOutcome { keep: true, action: None };
     let mode = staging_mode(diff);
     let partial_ok = mode != Staging::None
@@ -91,6 +100,12 @@ pub fn show(ui: &mut egui::Ui, diff: &mut DiffView, side_by_side: &mut bool, clo
                 out.keep = false;
             }
             ui.toggle_value(side_by_side, "Side-by-side");
+            if ui.button("Compare with Other Commit…").clicked() {
+                out.action = Some(DiffAction::Compare);
+            }
+            if ui.add_enabled(header.on_disk, egui::Button::new("Open in Editor")).clicked() {
+                out.action = Some(DiffAction::OpenInEditor);
+            }
             if partial_ok && !diff.selected.is_empty() {
                 ui.separator();
                 let n = diff.selected.len();

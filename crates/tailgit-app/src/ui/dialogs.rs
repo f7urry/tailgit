@@ -2,7 +2,7 @@
 
 use eframe::egui::{self, RichText};
 use git_core::content::Source;
-use git_core::log::{ChangeKind, FileChange};
+use git_core::log::{ChangeKind, Commit, FileChange};
 use git_core::ops::{PushOptions, RebaseCommit, ResetMode, TodoAction, TodoItem};
 
 use crate::ops::Op;
@@ -119,6 +119,14 @@ pub enum Dialog {
     WorktreeDiff {
         rev: String,
         files: Option<Result<Vec<FileChange>, String>>,
+    },
+    /// Pick a commit of the checked out branch to diff `path` against; `commits` is `None` while loading.
+    CompareCommit {
+        path: String,
+        /// Name of the file in history (differs from `path` for an uncommitted rename).
+        old_path: String,
+        filter: String,
+        commits: Option<Result<Vec<Commit>, String>>,
     },
 }
 
@@ -706,6 +714,58 @@ fn body(ui: &mut egui::Ui, dialog: &mut Dialog) -> Outcome {
             }
             ui.add_space(8.0);
             if ui.button("Close").clicked() {
+                out = Outcome::Close;
+            }
+            out
+        }
+        Dialog::CompareCommit { path, old_path, filter, commits } => {
+            ui.heading("Compare with Other Commit");
+            ui.add(egui::Label::new(RichText::new(path.as_str()).weak()).truncate());
+            let mut out = Outcome::Keep;
+            match commits {
+                None => {
+                    ui.weak("Loading…");
+                }
+                Some(Err(e)) => {
+                    ui.colored_label(crate::theme::sys::red(ui.visuals().dark_mode), e.as_str());
+                }
+                Some(Ok(list)) if list.is_empty() => {
+                    ui.weak("This branch has no commits yet.");
+                }
+                Some(Ok(list)) => {
+                    ui.add(egui::TextEdit::singleline(filter).hint_text("Filter by message, author or hash").desired_width(f32::INFINITY))
+                        .request_focus();
+                    let needle = filter.trim().to_lowercase();
+                    egui::ScrollArea::vertical().max_height(360.0).auto_shrink([false, true]).show(ui, |ui| {
+                        ui.spacing_mut().item_spacing.y = 2.0;
+                        for c in list.iter().filter(|c| {
+                            needle.is_empty()
+                                || c.hash.starts_with(&needle)
+                                || c.subject.to_lowercase().contains(&needle)
+                                || c.author_name.to_lowercase().contains(&needle)
+                        }) {
+                            let text = format!(
+                                "{}  {}\n{} · {}",
+                                c.short_hash(),
+                                c.subject,
+                                c.author_name,
+                                crate::ui::format_full_time(c.author_time)
+                            );
+                            if ui.add(egui::Button::new(text).frame_when_inactive(false).truncate()).clicked() {
+                                out = Outcome::OpenDiff(DiffRequest {
+                                    title: format!("{path} (vs {})", c.short_hash()),
+                                    old: Source::Revision(c.hash.clone()),
+                                    old_path: old_path.clone(),
+                                    new: Source::WorkTree,
+                                    new_path: path.clone(),
+                                });
+                            }
+                        }
+                    });
+                }
+            }
+            ui.add_space(8.0);
+            if ui.button("Cancel").clicked() {
                 out = Outcome::Close;
             }
             out

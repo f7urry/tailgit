@@ -4,7 +4,7 @@ use eframe::egui::{self, RichText};
 use git_core::log::{ChangeKind, CommitDetails, FileChange};
 
 use crate::ops::Op;
-use crate::repo::{RepoView, Tab};
+use crate::repo::RepoView;
 use crate::ui::dialogs::{self, Dialog};
 use crate::ui::{file_label, format_full_time, ref_badge};
 
@@ -167,11 +167,7 @@ fn file_menu(ui: &mut egui::Ui, d: &CommitDetails, c: &FileChange, action: &mut 
 fn apply(view: &mut RepoView, d: &CommitDetails, a: FileAction) {
     match a {
         FileAction::Diff(c) => view.open_commit_file_diff(d, &c),
-        FileAction::Edit(path) => {
-            view.tab = Tab::Folder;
-            view.folder.ensure_loaded();
-            view.folder.request_open_file(std::path::Path::new(&view.root).join(path));
-        }
+        FileAction::Edit(path) => view.open_in_editor(&path),
         FileAction::History(path) => {
             view.log.inputs.paths = path;
             view.apply_filter();
