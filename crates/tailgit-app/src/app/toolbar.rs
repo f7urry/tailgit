@@ -218,7 +218,33 @@ fn branch_pill(ui: &mut egui::Ui, view: &mut RepoView) {
     egui::Popup::menu(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
         ui.set_min_width(250.0);
         let mut filter: String = ui.ctx().data(|d| d.get_temp(filter_id)).unwrap_or_default();
-        let field = ui.add(egui::TextEdit::singleline(&mut filter).hint_text("Filter branches").desired_width(f32::INFINITY));
+        let field = ui
+            .scope(|ui| {
+                let v = ui.visuals_mut();
+                for w in [&mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active] {
+                    w.corner_radius = egui::CornerRadius::same(8);
+                }
+                let border = egui::Stroke::new(1.0, ctrl("input-border"));
+                v.widgets.inactive.bg_stroke = border;
+                v.widgets.hovered.bg_stroke = border;
+                v.selection.stroke = egui::Stroke::new(1.0, ctrl("accent"));
+                // Explicit margin: the menu style's tight button padding would otherwise apply.
+                ui.add(
+                    egui::TextEdit::singleline(&mut filter)
+                        .hint_text("Filter branches")
+                        .font(egui::FontId::proportional(12.0))
+                        .margin(egui::Margin { left: 30, right: 8, top: 4, bottom: 4 })
+                        .desired_width(f32::INFINITY),
+                )
+            })
+            .inner;
+        ui.painter().text(
+            field.rect.left_center() + egui::vec2(15.0, 0.0),
+            egui::Align2::CENTER_CENTER,
+            "\u{f002}",
+            egui::FontId::proportional(11.5),
+            ctrl("text-muted"),
+        );
         if !field.has_focus() && filter.is_empty() {
             field.request_focus();
         }

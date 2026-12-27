@@ -106,7 +106,7 @@ pub(super) fn tab_panels(
                 }
             }
             if view.split.is_some() {
-                egui::CentralPanel::default().frame(egui::Frame::new()).show(ui, |ui| {
+                egui::CentralPanel::default().frame(crate::theme::flat(dark)).show(ui, |ui| {
                     split_logs(ui, view, settings.split_orientation, dark);
                 });
             } else {
@@ -188,23 +188,24 @@ pub(super) fn tab_panels(
     }
 }
 
-/// Current checkout (main log) and the clicked branch (split log) in two resizable panes.
+/// Shared filter bar above two resizable panes: current checkout (main log) and the clicked
+/// branch (split log).
 fn split_logs(ui: &mut egui::Ui, view: &mut RepoView, orientation: SplitOrientation, dark: bool) {
+    // Full width above both panes: the filters apply to both logs.
+    ui::log_table::filter_bar(ui, view);
     let mut close = false;
-    let (panel, margin) = match orientation {
-        SplitOrientation::Vertical => (
-            egui::Panel::right("split_log_v").default_size(ui.available_width() / 2.0).min_size(240.0),
-            (6, 0, 0, 0),
-        ),
-        SplitOrientation::Horizontal => (
-            egui::Panel::bottom("split_log_h").default_size(ui.available_height() / 2.0).min_size(120.0),
-            (0, 0, 6, 0),
-        ),
+    let panel = match orientation {
+        SplitOrientation::Vertical => {
+            egui::Panel::right("split_log_v").default_size(ui.available_width() / 2.0).min_size(240.0)
+        }
+        SplitOrientation::Horizontal => {
+            egui::Panel::bottom("split_log_h").default_size(ui.available_height() / 2.0).min_size(120.0)
+        }
     };
     panel
         .resizable(true)
         .show_separator_line(true)
-        .frame(crate::theme::island(dark, margin))
+        .frame(crate::theme::flat(dark))
         .show(ui, |ui| {
             ui.push_id("split_pane", |ui| {
                 let branch = view.split_branch().unwrap_or_default().to_string();
@@ -213,7 +214,6 @@ fn split_logs(ui: &mut egui::Ui, view: &mut RepoView, orientation: SplitOrientat
             });
         });
     egui::CentralPanel::default().frame(crate::theme::flat(dark)).show(ui, |ui| {
-        ui::log_table::filter_bar(ui, view);
         ui.push_id("main_pane", |ui| {
             let current = view.log.data.as_ref().and_then(|d| d.refs.head.branch_name()).unwrap_or("HEAD").to_string();
             let shown = view.log.inputs.branch.clone().unwrap_or_else(|| "All branches".into());
@@ -233,8 +233,12 @@ fn split_logs(ui: &mut egui::Ui, view: &mut RepoView, orientation: SplitOrientat
 fn pane_label(ui: &mut egui::Ui, caption: &str, branch: &str, color: egui::Color32, closable: bool) -> bool {
     let mut close = false;
     egui::Frame::new().inner_margin(egui::Margin { left: 12, right: 12, top: 10, bottom: 8 }).show(ui, |ui| {
-        ui.horizontal(|ui| {
+        // Fixed height, so the close button can't make one pane's header taller than the other's.
+        let size = egui::vec2(ui.available_width(), ui.spacing().interact_size.y);
+        ui.allocate_ui_with_layout(size, egui::Layout::left_to_right(egui::Align::Center), |ui| {
+            ui.set_min_size(size);
             ui.spacing_mut().item_spacing.x = 6.0;
+            ui.spacing_mut().button_padding.y = 0.0;
             ui.label(egui::RichText::new("\u{f126}").color(color));
             ui.label(egui::RichText::new(caption).weak());
             ui.label(egui::RichText::new(branch).strong().color(color));

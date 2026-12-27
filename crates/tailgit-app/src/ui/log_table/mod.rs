@@ -29,7 +29,11 @@ const LANE_W: f32 = 14.0;
 /// Extra height of the top line (ref pills) on rows that have labels.
 const LABEL_LINE_H: f32 = 22.0;
 const MIN_COL_W: f32 = 48.0;
-const MIN_SUBJECT_W: f32 = 160.0;
+/// Narrowest automatic Hash width: seven monospace characters plus [`CELL_GAP`].
+const MIN_HASH_W: f32 = 64.0;
+/// Free space kept between a cell's text and the next column.
+const CELL_GAP: f32 = 8.0;
+const MIN_SUBJECT_W: f32 = 144.0;
 
 /// What a click, key press or menu entry asks the table to do once painting is done.
 enum RowAction {

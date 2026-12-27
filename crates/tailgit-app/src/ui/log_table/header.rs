@@ -3,7 +3,7 @@
 use eframe::egui::{self, Align2, FontId, Pos2, Rect, Sense, Stroke, Vec2};
 
 use super::columns::{col_layout, col_name, col_order, log_columns, set_log_columns, col_visibility, label_prefs, ColWidths};
-use super::{MIN_COL_W, MIN_SUBJECT_W};
+use super::{MIN_COL_W, MIN_HASH_W, MIN_SUBJECT_W};
 use crate::settings::{LabelPrefs, LOG_COLS};
 
 const HEADER_H: f32 = 28.0;
@@ -24,6 +24,7 @@ pub(super) fn header(ui: &mut egui::Ui) -> Columns {
     let mut cols = load_widths(ui);
     let max_meta = (hrect.width() - MIN_SUBJECT_W - cols.refs(branch_col, tag_col)).max(MIN_COL_W * 3.0);
     shrink_to_fit(&mut cols, max_meta);
+    let fitted = cols;
 
     let vis = col_visibility(ui.ctx());
     let visible = [true, branch_col, vis[0], vis[1], vis[2], tag_col];
@@ -47,9 +48,13 @@ pub(super) fn header(ui: &mut egui::Ui) -> Columns {
     if new_cols.meta() <= max_meta || new_cols.meta() < cols.meta() {
         cols = new_cols;
     }
-    let mut state = log_columns(ui.ctx());
-    state.widths = [cols.branches, cols.author, cols.hash, cols.date, cols.tags];
-    set_log_columns(ui.ctx(), state);
+    // Save widths only when the user drags a divider: shrinking to fit a narrow pane is
+    // temporary, and both split panes share these widths.
+    if cols != fitted {
+        let mut state = log_columns(ui.ctx());
+        state.widths = [cols.branches, cols.author, cols.hash, cols.date, cols.tags];
+        set_log_columns(ui.ctx(), state);
+    }
 
     Columns { order, fixed: fixed_of(&cols), visible }
 }
@@ -61,12 +66,16 @@ fn load_widths(ui: &egui::Ui) -> ColWidths {
 
 /// Keep the subject usable when the window shrinks.
 fn shrink_to_fit(cols: &mut ColWidths, max_meta: f32) {
+    // A column the user made narrower than its minimum stays as it is.
+    let shrink = |w: f32, f: f32, min: f32| (w * f).max(min.min(w));
     while cols.meta() > max_meta {
-        let f = max_meta / cols.meta();
-        cols.author = (cols.author * f).max(MIN_COL_W);
-        cols.hash = (cols.hash * f).max(MIN_COL_W);
-        cols.date = (cols.date * f).max(MIN_COL_W);
-        if f >= 1.0 || cols.meta() <= MIN_COL_W * 3.0 + 0.5 {
+        let before = cols.meta();
+        let f = max_meta / before;
+        cols.author = shrink(cols.author, f, MIN_COL_W);
+        cols.hash = shrink(cols.hash, f, MIN_HASH_W);
+        cols.date = shrink(cols.date, f, MIN_COL_W);
+        // Every column is at its minimum (or close enough).
+        if before - cols.meta() < 0.05 {
             break;
         }
     }
@@ -164,4 +173,47 @@ fn resize_handles(
         }
     }
     cols
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cols(author: f32, hash: f32, date: f32) -> ColWidths {
+        ColWidths { branches: 230.0, author, hash, date, tags: 150.0 }
+    }
+
+    #[test]
+    fn shrink_fits_and_keeps_hash_readable() {
+        let mut c = cols(180.0, 84.0, 170.0);
+        shrink_to_fit(&mut c, 270.0);
+        assert!(c.meta() <= 271.0, "{}", c.meta());
+        assert!(c.hash >= MIN_HASH_W);
+    }
+
+    #[test]
+    fn shrink_stops_at_the_minimums() {
+        let mut c = cols(180.0, 84.0, 170.0);
+        shrink_to_fit(&mut c, 10.0);
+        assert!(c == cols(MIN_COL_W, MIN_HASH_W, MIN_COL_W));
+    }
+
+    #[test]
+    fn shrink_leaves_fitting_and_user_narrowed_columns() {
+        let mut c = cols(180.0, 84.0, 170.0);
+        shrink_to_fit(&mut c, 500.0);
+        assert!(c == cols(180.0, 84.0, 170.0));
+        let mut c = cols(180.0, 50.0, 170.0);
+        shrink_to_fit(&mut c, 270.0);
+        assert_eq!(c.hash, 50.0);
+    }
+
+    #[test]
+    fn minimum_columns_fit_a_narrow_pane() {
+        let pane = 304.0;
+        let mut c = cols(180.0, 84.0, 170.0);
+        shrink_to_fit(&mut c, pane - MIN_SUBJECT_W);
+        let (left, w) = col_layout([0, 1, 2, 3, 4, 5], [0.0, 0.0, c.author, c.hash, c.date, 0.0], pane);
+        assert!(left[4] + w[4] <= pane + 0.5, "date column ends at {}", left[4] + w[4]);
+    }
 }

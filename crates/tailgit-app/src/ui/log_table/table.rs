@@ -1,6 +1,6 @@
 //! The virtualized commit table: keyboard navigation, rows and action dispatch.
 
-use eframe::egui::{self, Align2, FontId, Pos2, Rect, Sense, Stroke, Vec2};
+use eframe::egui::{self, FontId, Pos2, Rect, Sense, Stroke, Vec2};
 use git_core::log::Commit;
 use git_core::refs::RefLabel;
 use log_graph::RowPrint;
@@ -11,7 +11,7 @@ use super::menus::{multi_menu, row_menu};
 use crate::ops::Op;
 use crate::ui::dialogs::{self, Dialog};
 use super::paint::{label_groups, label_lines, paint_graph, paint_pills, paint_subject_and_labels, paint_unpushed, split_labels};
-use super::{RowAction, LABEL_LINE_H, ROW_H};
+use super::{RowAction, CELL_GAP, LABEL_LINE_H, ROW_H};
 use crate::repo::RepoView;
 use crate::settings::LabelPrefs;
 use crate::ui::{format_time, paint_avatar};
@@ -333,16 +333,32 @@ fn paint_cells(ui: &egui::Ui, ctx: &RowCtx, r: &RowData) -> Option<Rect> {
         let ac = cell(2);
         let ap = ui.painter_at(Rect::from_min_max(ac.min, Pos2::new(ac.right() - 6.0, ac.bottom())));
         paint_avatar(&ap, Rect::from_center_size(Pos2::new(ac.left() + 8.0, cy), Vec2::splat(16.0)), &c.author_name, dark);
-        ap.text(Pos2::new(ac.left() + 22.0, cy), Align2::LEFT_CENTER, &c.author_name, FontId::proportional(13.0), text_color);
+        let left = Pos2::new(ac.left() + 22.0, cy);
+        paint_elided(&ap, left, ac.width() - 22.0 - CELL_GAP, &c.author_name, FontId::proportional(13.0), text_color);
     }
-    let text_cell = |k: usize, text: &str, font: FontId| {
-        if vis[k] {
-            painter.text(Pos2::new(cell(k).left(), cy), Align2::LEFT_CENTER, text, font, text_color);
-        }
-    };
-    text_cell(3, &c.hash[..c.hash.len().min(7)], FontId::monospace(12.5));
-    text_cell(4, &format_time(c.commit_time), FontId::proportional(13.0));
+    if vis[3] {
+        let hc = cell(3);
+        let hash = &c.hash[..c.hash.len().min(7)];
+        paint_elided(&painter, Pos2::new(hc.left(), cy), hc.width() - CELL_GAP, hash, FontId::monospace(12.5), text_color);
+    }
+    if vis[4] {
+        let (dc, font) = (cell(4), FontId::proportional(13.0));
+        let max_w = dc.width() - CELL_GAP;
+        let full = format_time(c.commit_time);
+        // Too narrow for the time: show just the day (the row tooltip has the full time).
+        let fits = painter.layout_no_wrap(full.clone(), font.clone(), text_color).size().x <= max_w;
+        let text = if fits { full.as_str() } else { full.split(" at ").next().unwrap_or(&full) };
+        paint_elided(&painter, Pos2::new(dc.left(), cy), max_w, text, font, text_color);
+    }
     icon
+}
+
+/// Single line of text, vertically centered on `left_center`, cut with "…" to stay within `max_w`.
+fn paint_elided(p: &egui::Painter, left_center: Pos2, max_w: f32, text: &str, font: FontId, color: egui::Color32) {
+    let mut job = egui::text::LayoutJob::simple_singleline(text.to_owned(), font, color);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(max_w.max(0.0));
+    let g = p.layout_job(job);
+    p.galley(left_center - Vec2::new(0.0, g.size().y / 2.0), g, color);
 }
 
 /// Click selection, hover tooltip and the context menu.

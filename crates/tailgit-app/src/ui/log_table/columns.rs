@@ -6,7 +6,7 @@ use super::MIN_SUBJECT_W;
 use crate::settings::{LabelPrefs, LogColumns, LOG_COLS};
 
 /// User-resizable widths of the columns right of the subject.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub(super) struct ColWidths {
     pub branches: f32,
     pub author: f32,
