@@ -98,8 +98,15 @@ impl eframe::App for TailApp {
                 [s.light_scheme.clone(), s.dark_scheme.clone(), s.editor_light_scheme.clone(), s.editor_dark_scheme.clone()]
             };
             let prev_schemes = schemes(&self.settings);
+            let prev_max_open = self.settings.max_open_mb;
             if ui::settings_window::show(&ctx, &mut self.show_settings, &mut self.settings) {
                 ui::settings_window::publish(&ctx, &self.settings);
+                if self.settings.max_open_mb != prev_max_open {
+                    // The open file may have moved across the limit.
+                    if let Some(view) = &mut self.repo {
+                        view.folder.reload_if_clean();
+                    }
+                }
                 if self.settings.appearance != prev_appearance {
                     crate::theme::apply_appearance(&ctx, self.settings.appearance);
                 }

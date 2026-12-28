@@ -65,6 +65,12 @@ pub struct Settings {
     /// Interface (body) font size in points.
     #[serde(default = "default_ui_font_size")]
     pub ui_font_size: f32,
+    /// Largest file the file editor opens, in MB.
+    #[serde(default = "default_max_open_mb")]
+    pub max_open_mb: u32,
+    /// Color code by syntax; off shows it in the plain text color.
+    #[serde(default = "yes")]
+    pub editor_syntax: bool,
     /// Code font of the diff view, merge window and file editor: "System" (SF Mono) or an installed family.
     #[serde(default = "default_editor_font")]
     pub editor_font: String,
@@ -214,6 +220,8 @@ fn default_diff_font_size() -> f32 { 12.5 }
 fn default_editor_font() -> String { "System".into() }
 fn default_recent_limit() -> usize { 10 }
 fn yes() -> bool { true }
+
+fn default_max_open_mb() -> u32 { 1 }
 fn default_quick_open_size() -> [f32; 2] { [640.0, 520.0] }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

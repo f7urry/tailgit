@@ -262,7 +262,7 @@ pub fn open_terminal(path: &str) {
     let _ = r;
 }
 
-/// Reveal `path` in the system file manager.
+/// Opens `path` with the system: a folder in the file manager, a file in its default app.
 pub fn open_file_manager(path: &str) {
     #[cfg(target_os = "macos")]
     let r = std::process::Command::new("open").arg(path).spawn();

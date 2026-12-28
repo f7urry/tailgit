@@ -1,4 +1,4 @@
-//! Preferences window (Cmd+,), modeled on Fork's General tab.
+//! Settings window (Cmd+,): a sidebar of categories with one page of cards each.
 
 use eframe::egui::{self, RichText};
 
@@ -27,6 +27,8 @@ pub fn editor_line_height(ctx: &egui::Context) -> f32 {
 
 /// Pushes diff preferences to where the renderers read them.
 pub fn publish(ctx: &egui::Context, s: &Settings) {
+    syntax::set_highlight(s.editor_syntax);
+    super::folder_panel::set_max_open_mb(s.max_open_mb);
     ctx.data_mut(|d| {
         d.insert_temp(egui::Id::NULL.with(DIFF_FONT_SIZE), s.diff_font_size);
         d.insert_temp(egui::Id::NULL.with(DIFF_MARKS), s.diff_marks);
@@ -37,17 +39,25 @@ pub fn publish(ctx: &egui::Context, s: &Settings) {
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 enum Tab {
     #[default]
+    General,
     Appearance,
+    Editor,
     History,
-    Other,
+    Diff,
+    Pull,
 }
 
-/// (tab, icon, icon color variable, label).
-const TABS: [(Tab, &str, &str, &str); 3] = [
+/// (tab, icon, icon color variable, label), in sidebar order.
+const TABS: [(Tab, &str, &str, &str); 6] = [
+    (Tab::General, "\u{f013}", "text-secondary", "General"),
     (Tab::Appearance, "\u{f53f}", "purple", "Appearance"),
+    (Tab::Editor, "\u{f15c}", "orange", "Editor"),
     (Tab::History, "\u{f017}", "emerald", "History & Graph"),
-    (Tab::Other, "\u{f15c}", "orange", "Diff & Merge"),
+    (Tab::Diff, "\u{f126}", "blue", "Diff & Merge"),
+    (Tab::Pull, "\u{f063}", "teal", "Pull"),
 ];
+
+const SIDEBAR_W: f32 = 180.0;
 
 /// Height shared by every button, combo box and stepper in the window.
 const CONTROL_H: f32 = 28.0;
@@ -78,7 +88,6 @@ fn hairline(ui: &mut egui::Ui) {
 }
 
 /// Tinted card (`th-toolbar`, rounded-xl, p-4) with a title row and a hairline under it.
-/// `min_h` lets cards in one row share a height (measured on the previous frame).
 fn card_frame(ui: &egui::Ui) -> egui::Frame {
     egui::Frame::new()
         .fill(v(ui, "toolbar-bg"))
@@ -87,31 +96,37 @@ fn card_frame(ui: &egui::Ui) -> egui::Frame {
         .inner_margin(egui::Margin::same(16))
 }
 
-/// Returns the card's natural content height (without `min_h`), so a row of cards can share the tallest.
-fn card(ui: &mut egui::Ui, title: &str, hint: &str, min_h: f32, add: impl FnOnce(&mut egui::Ui)) -> f32 {
-    card_frame(ui)
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            let top = ui.cursor().top();
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(title).strong().size(13.0).color(v(ui, "text-primary")));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(RichText::new(hint).size(11.0).color(v(ui, "text-muted")));
-                });
+fn card(ui: &mut egui::Ui, title: &str, hint: &str, add: impl FnOnce(&mut egui::Ui)) {
+    card_frame(ui).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(title).strong().size(13.0).color(v(ui, "text-primary")));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(RichText::new(hint).size(11.0).color(v(ui, "text-muted")));
             });
-            ui.add_space(4.0);
-            hairline(ui);
-            ui.add_space(8.0);
-            ui.spacing_mut().item_spacing.y = 10.0;
-            add(ui);
-            let natural = ui.min_rect().bottom() - top;
-            // Pad to the row's shared height (egui's set_min_height counts from the cursor, not the top).
-            if min_h > natural {
-                ui.add_space(min_h - natural - ui.spacing().item_spacing.y);
-            }
-            natural
-        })
-        .inner
+        });
+        ui.add_space(4.0);
+        hairline(ui);
+        ui.add_space(8.0);
+        ui.spacing_mut().item_spacing.y = 10.0;
+        add(ui);
+    });
+}
+
+/// Controls with a preview on their right, or below them when the card is narrow.
+fn with_preview(ui: &mut egui::Ui, s: &mut Settings, controls: impl FnOnce(&mut egui::Ui, &mut Settings), preview: impl FnOnce(&mut egui::Ui, &Settings)) {
+    let total = ui.available_width();
+    if total < 700.0 {
+        controls(ui, s);
+        preview(ui, s);
+        return;
+    }
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = 16.0;
+        let column = egui::Layout::top_down(egui::Align::Min);
+        ui.allocate_ui_with_layout(egui::vec2((total - 16.0) * 7.0 / 12.0, 0.0), column, |ui| controls(ui, s));
+        ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), 0.0), column, |ui| preview(ui, s));
+    });
 }
 
 /// Segmented control: 8px track (`--seg-track-bg`), white 6px active segment with a soft shadow.
@@ -179,13 +194,14 @@ fn check(ui: &mut egui::Ui, value: &mut bool, label: &str) -> egui::Response {
 
 /// Elevated control button (`th-ctrl`).
 fn ctrl_button(ui: &mut egui::Ui, text: &str, size: egui::Vec2) -> egui::Response {
-    ui.add(
+    // `add_sized` centers the text when the button is wider than it.
+    ui.add_sized(
+        size,
         egui::Button::new(RichText::new(text).size(12.5).color(v(ui, "ctrl-text")))
             .wrap_mode(egui::TextWrapMode::Truncate)
             .fill(v(ui, "ctrl-bg"))
             .stroke(egui::Stroke::new(1.0, v(ui, "ctrl-border")))
-            .corner_radius(6.0)
-            .min_size(size),
+            .corner_radius(6.0),
     )
 }
 
@@ -251,13 +267,8 @@ fn columns2(ui: &mut egui::Ui, left: impl FnOnce(&mut egui::Ui), right: impl FnO
     });
 }
 
-/// Height memory so the two cards in the Appearance row line up.
-fn row_height(ui: &egui::Ui) -> f32 {
-    ui.ctx().data(|d| d.get_temp(egui::Id::NULL.with("settings_row_h"))).unwrap_or(0.0)
-}
-
-fn appearance_card(ui: &mut egui::Ui, s: &mut Settings, min_h: f32) -> f32 {
-    card(ui, "Theme & Color Scheme", "Live sync", min_h, |ui| {
+fn appearance_card(ui: &mut egui::Ui, s: &mut Settings) {
+    card(ui, "Theme & Color Scheme", "Live sync", |ui| {
         ui.horizontal(|ui| {
             row_label(ui, "Theme");
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -341,7 +352,7 @@ fn appearance_card(ui: &mut egui::Ui, s: &mut Settings, min_h: f32) -> f32 {
         for e in err.iter().chain(registry.errors.iter()).take(4) {
             ui.label(RichText::new(e).small().color(crate::theme::sys::red(dark(ui))));
         }
-    })
+    });
 }
 
 /// Java sample for the editor preview: keyword, string, number, comment, annotation, method and field colors.
@@ -352,11 +363,11 @@ fn editor_scheme_label(name: &str) -> String {
 }
 
 fn editor_card(ui: &mut egui::Ui, s: &mut Settings) {
-    card(ui, "Editor Theme & Color Scheme", "Diff, merge & file editor", 0.0, |ui| {
-        let total = ui.available_width();
-        ui.horizontal_top(|ui| {
-            ui.spacing_mut().item_spacing.x = 16.0;
-            ui.allocate_ui_with_layout(egui::vec2((total - 16.0) * 7.0 / 12.0, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+    card(ui, "Editor Theme & Color Scheme", "Diff, merge & file editor", |ui| {
+        with_preview(
+            ui,
+            s,
+            |ui, s| {
                 ui.spacing_mut().item_spacing.y = 10.0;
                 let registry = crate::theme::css::registry();
                 let w = ui.available_width();
@@ -390,13 +401,15 @@ fn editor_card(ui: &mut egui::Ui, s: &mut Settings) {
                     caption(&mut c[1], "Editor font size");
                     stepper(&mut c[1], &mut s.diff_font_size, 9.0..=24.0, true);
                 });
+                check(ui, &mut s.editor_syntax, "Syntax colors")
+                    .on_hover_text("Color keywords, strings and comments. Off shows code as plain text; added and removed lines stay marked.");
                 ui.label(
                     RichText::new("Colors of the diff panel, merge window, file editor and conflicts dialog. Add your own with Import… using a .css file marked /* @kind: editor */.")
                         .size(11.5)
                         .color(v(ui, "text-muted")),
                 );
-            });
-            ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+            },
+            |ui, _| {
                 ui.spacing_mut().item_spacing.y = 4.0;
                 let d = dark(ui);
                 caption(ui, if d { "Preview (dark)" } else { "Preview (light)" });
@@ -424,13 +437,13 @@ fn editor_card(ui: &mut egui::Ui, s: &mut Settings) {
                             });
                         });
                     });
-            });
-        });
+            },
+        );
     });
 }
 
-fn typography_card(ui: &mut egui::Ui, s: &mut Settings, min_h: f32) -> f32 {
-    card(ui, "Typography & Text Rendering", "Interface", min_h, |ui| {
+fn typography_card(ui: &mut egui::Ui, s: &mut Settings) {
+    card(ui, "Typography & Text Rendering", "Interface", |ui| {
         let total = ui.available_width();
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = 12.0;
@@ -484,11 +497,11 @@ fn typography_card(ui: &mut egui::Ui, s: &mut Settings, min_h: f32) -> f32 {
                     .on_hover_text("Smoother letter spacing, but text looks slightly blurrier.");
             },
         );
-    })
+    });
 }
 
 fn diff_card(ui: &mut egui::Ui, s: &mut Settings) {
-    card(ui, "Diff View", "Layout", 0.0, |ui| {
+    card(ui, "Diff View", "Layout", |ui| {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 16.0;
             check(ui, &mut s.diff_marks, "Show -+ marks");
@@ -498,11 +511,11 @@ fn diff_card(ui: &mut egui::Ui, s: &mut Settings) {
 }
 
 fn history_card(ui: &mut egui::Ui, s: &mut Settings) {
-    card(ui, "Commit History & Branch Graph", "Interactive graph preview", 0.0, |ui| {
-        let total = ui.available_width();
-        ui.horizontal_top(|ui| {
-            ui.spacing_mut().item_spacing.x = 16.0;
-            ui.allocate_ui_with_layout(egui::vec2((total - 16.0) * 7.0 / 12.0, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+    card(ui, "Commit History & Branch Graph", "Interactive graph preview", |ui| {
+        with_preview(
+            ui,
+            s,
+            |ui, s| {
                 ui.spacing_mut().item_spacing.y = 10.0;
                 ui.horizontal(|ui| {
                     row_label(ui, "Sort commits");
@@ -568,8 +581,8 @@ fn history_card(ui: &mut egui::Ui, s: &mut Settings) {
                         });
                     }
                 });
-            });
-            ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+            },
+            |ui, s| {
                 ui.spacing_mut().item_spacing.y = 6.0;
                 ui.horizontal(|ui| {
                     caption(ui, "Live Graph Preview");
@@ -590,52 +603,72 @@ fn history_card(ui: &mut egui::Ui, s: &mut Settings) {
                         ui.set_width(ui.available_width());
                         super::log_table::label_preview(ui, LabelPrefs::of(s));
                     });
-            });
-        });
+            },
+        );
+    });
+}
+
+/// Title with a gray line under it, left of a setting's control.
+fn setting_title(ui: &mut egui::Ui, title: &str, sub: &str) {
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = 2.0;
+        ui.label(RichText::new(title).strong().size(13.0).color(v(ui, "text-primary")));
+        caption(ui, sub);
+    });
+}
+
+/// One setting: title on the left, control on the right.
+fn setting_row(ui: &mut egui::Ui, title: &str, sub: &str, control: impl FnOnce(&mut egui::Ui)) {
+    ui.horizontal(|ui| {
+        setting_title(ui, title, sub);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), control);
+    });
+}
+
+fn setting_card(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
+    card_frame(ui).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.spacing_mut().item_spacing.y = 10.0;
+        add(ui);
+    });
+}
+
+/// Number box in the code font.
+fn number(ui: &mut egui::Ui, width: f32, value: egui::DragValue, hint: &str) {
+    ui.scope(|ui| {
+        ui.style_mut().override_font_id = Some(egui::FontId::monospace(12.0));
+        ui.spacing_mut().interact_size = egui::vec2(width, CONTROL_H);
+        ui.add(value).on_hover_text(hint);
     });
 }
 
 fn general_card(ui: &mut egui::Ui, s: &mut Settings) {
-    card_frame(ui).show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        let title = |ui: &mut egui::Ui, t: &str, sub: &str| {
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing.y = 2.0;
-                ui.label(RichText::new(t).strong().size(13.0).color(v(ui, "text-primary")));
-                caption(ui, sub);
-            });
-        };
-        let half = (ui.available_width() - 33.0) / 2.0;
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 16.0;
-            ui.allocate_ui_with_layout(egui::vec2(half, 0.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                title(ui, "General", "Recent repository history limit");
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.scope(|ui| {
-                        ui.style_mut().override_font_id = Some(egui::FontId::monospace(12.0));
-                        ui.spacing_mut().interact_size = egui::vec2(52.0, CONTROL_H);
-                        ui.add(egui::DragValue::new(&mut s.recent_limit).range(1..=30))
-                            .on_hover_text("How many recently opened folders are remembered and listed (1-30).");
-                    });
-                    ui.label(RichText::new("Recent folders:").size(12.0).color(v(ui, "text-secondary")));
-                });
-            });
-            let (r, _) = ui.allocate_exact_size(egui::vec2(1.0, 40.0), egui::Sense::hover());
-            ui.painter().rect_filled(r, 0.0, v(ui, "ctrl-divider"));
-            ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), 0.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                title(ui, "Merge", "Auto-resolve clean hunks");
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    check(ui, &mut s.merge_auto_apply, "Automatically apply non-conflicting changes");
-                });
-            });
+    setting_card(ui, |ui| {
+        setting_row(ui, "Recent folders", "Recent repository history limit", |ui| {
+            number(ui, 52.0, egui::DragValue::new(&mut s.recent_limit).range(1..=30), "How many recently opened folders are remembered and listed (1-30).");
         });
         hairline(ui);
-        ui.horizontal(|ui| {
-            title(ui, "Output", "Git command log");
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                check(ui, &mut s.verbose_git, "Verbose git output")
-                    .on_hover_text("Log every git command the app runs, with its output, in the Output panel. Operations that run several commands are wrapped in BEGIN / END.");
-            });
+        ui.add_space(8.0);
+        setting_row(ui, "Output", "Git command log", |ui| {
+            check(ui, &mut s.verbose_git, "Verbose git output")
+                .on_hover_text("Log every git command the app runs, with its output, in the Output panel. Operations that run several commands are wrapped in BEGIN / END.");
+        });
+    });
+}
+
+fn file_limit_card(ui: &mut egui::Ui, s: &mut Settings) {
+    setting_card(ui, |ui| {
+        setting_row(ui, "File size limit", "Largest file the file editor opens", |ui| {
+            let value = egui::DragValue::new(&mut s.max_open_mb).range(super::folder_panel::MAX_OPEN_MB).speed(0.05).suffix(" MB");
+            number(ui, 64.0, value, "Larger files offer to open in their default app instead (1-20 MB). Big files can make the editor slow.");
+        });
+    });
+}
+
+fn merge_card(ui: &mut egui::Ui, s: &mut Settings) {
+    setting_card(ui, |ui| {
+        setting_row(ui, "Merge", "Auto-resolve clean hunks", |ui| {
+            check(ui, &mut s.merge_auto_apply, "Automatically apply non-conflicting changes");
         });
     });
 }
@@ -644,11 +677,7 @@ fn general_card(ui: &mut egui::Ui, s: &mut Settings) {
 fn pull_card(ui: &mut egui::Ui, s: &mut Settings) {
     card_frame(ui).show(ui, |ui| {
         ui.set_width(ui.available_width());
-        ui.vertical(|ui| {
-            ui.spacing_mut().item_spacing.y = 2.0;
-            ui.label(RichText::new("Pull strategy").strong().size(13.0).color(v(ui, "text-primary")));
-            caption(ui, "One checked: Pull always uses it. Several checked: Pull menus offer only those.");
-        });
+        setting_title(ui, "Pull strategy", "One checked: Pull always uses it. Several checked: Pull menus offer only those.");
         ui.add_space(10.0);
         let checked = [s.pull_merge, s.pull_rebase, s.pull_ff].iter().filter(|b| **b).count();
         ui.horizontal(|ui| {
@@ -680,6 +709,8 @@ fn reset_defaults(s: &mut Settings) {
     s.text_subpixel = d.text_subpixel;
     s.diff_font_size = d.diff_font_size;
     s.editor_font = d.editor_font;
+    s.editor_syntax = d.editor_syntax;
+    s.max_open_mb = d.max_open_mb;
     s.diff_marks = d.diff_marks;
     s.side_by_side = d.side_by_side;
     s.sort_topo = d.sort_topo;
@@ -706,8 +737,36 @@ fn snapshot(s: &Settings) -> impl PartialEq {
         (s.merge_auto_apply, s.label_position, s.label_style, s.branch_click_split, s.split_orientation),
         (s.pull_merge, s.pull_rebase, s.pull_ff, s.verbose_git),
         (s.tag_position, s.tag_style, s.ref_columns),
-        (s.editor_light_scheme.clone(), s.editor_dark_scheme.clone(), s.editor_font.clone()),
+        (s.editor_light_scheme.clone(), s.editor_dark_scheme.clone(), s.editor_font.clone(), s.editor_syntax, s.max_open_mb),
     )
+}
+
+/// Sidebar entry: icon and label on a full-width row, raised when selected.
+fn nav_item(ui: &mut egui::Ui, icon: &str, tint: &str, label: &str, on: bool) -> egui::Response {
+    let d = dark(ui);
+    let (r, resp) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 32.0), egui::Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, on, label));
+    let p = ui.painter();
+    if on {
+        if crate::theme::css::palette(d).shadow {
+            let c = egui::Color32::from_black_alpha(if d { 115 } else { 23 });
+            p.add(egui::Shadow { offset: [0, 1], blur: 3, spread: 0, color: c }.as_shape(r, 8));
+        }
+        let ring = if d { egui::Color32::TRANSPARENT } else { egui::Color32::from_black_alpha(15) };
+        p.rect(r, 8.0, v(ui, "seg-active-bg"), egui::Stroke::new(1.0, ring), egui::StrokeKind::Outside);
+    } else if resp.hovered() {
+        p.rect_filled(r, 8.0, v(ui, "sidebar-hover"));
+    }
+    // Icons differ in width: center them in a fixed slot so the labels line up.
+    p.text(egui::pos2(r.left() + 18.0, r.center().y), egui::Align2::CENTER_CENTER, icon, egui::FontId::proportional(12.0), v(ui, tint));
+    let color = if on { v(ui, "text-primary") } else { v(ui, "seg-inactive-text") };
+    let g = p.layout_no_wrap(label.to_string(), egui::FontId::proportional(12.5), color);
+    let pos = egui::pos2(r.left() + 34.0, r.center().y - g.size().y / 2.0);
+    p.galley(pos, g.clone(), color);
+    if on {
+        p.galley(pos + egui::vec2(0.35, 0.0), g, color);
+    }
+    resp
 }
 
 /// Shows the window; returns true when any setting changed (already saved).
@@ -717,22 +776,21 @@ pub fn show(ctx: &egui::Context, open: &mut bool, s: &mut Settings) -> bool {
     let mut tab: Tab = ctx.data(|d| d.get_temp(tab_id)).unwrap_or_default();
     let frame = egui::Frame::popup(&ctx.global_style()).inner_margin(egui::Margin::ZERO).corner_radius(egui::CornerRadius::same(16));
     let modal = egui::Modal::new(egui::Id::NULL.with("settings_modal")).frame(frame).show(ctx, |ui| {
-        let width = (ctx.content_rect().width() - 80.0).clamp(560.0, 840.0);
+        let width = (ctx.content_rect().width() - 80.0).clamp(560.0, 1020.0);
         ui.set_width(width);
         ui.spacing_mut().item_spacing.y = 0.0;
-        // Header (title, close) and the horizontal category tabs on the toolbar tint.
+        // Header (title, close) on the toolbar tint.
         let head = egui::Frame::new()
             .fill(v(ui, "toolbar-bg"))
             .corner_radius(egui::CornerRadius { nw: 16, ne: 16, sw: 0, se: 0 })
-            .inner_margin(egui::Margin { left: 20, right: 20, top: 14, bottom: 10 })
+            .inner_margin(egui::Margin { left: 20, right: 20, top: 12, bottom: 12 })
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.spacing_mut().item_spacing.y = 12.0;
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 10.0;
                     ui.label(RichText::new("Settings").strong().size(14.0).color(v(ui, "text-primary")));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let close = egui::Button::new(RichText::new("\u{2715}").size(13.0).color(v(ui, "text-secondary")))
+                        let close = egui::Button::new(RichText::new("\u{f00d}").size(13.0).color(v(ui, "text-secondary")))
                             .frame_when_inactive(false)
                             .corner_radius(6.0)
                             .min_size(egui::vec2(24.0, 24.0));
@@ -741,77 +799,47 @@ pub fn show(ctx: &egui::Context, open: &mut bool, s: &mut Settings) -> bool {
                         }
                     });
                 });
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 6.0;
-                    let d = dark(ui);
-                    for (t, icon, tint, label) in TABS {
-                        let on = tab == t;
-                        let mut job = egui::text::LayoutJob::default();
-                        let fmt = |size: f32, c| {
-                            let mut f = egui::TextFormat::simple(egui::FontId::proportional(size), c);
-                            f.valign = egui::Align::Center;
-                            f
-                        };
-                        let tint = if tint == "emerald" { v(ui, "emerald") } else { crate::theme::var(d, tint) };
-                        job.append(icon, 0.0, fmt(12.0, tint));
-                        job.append(label, 7.0, fmt(12.5, if on { v(ui, "text-primary") } else { v(ui, "seg-inactive-text") }));
-                        let g = ui.fonts_mut(|f| f.layout_job(job));
-                        let (r, resp) = ui.allocate_exact_size(egui::vec2(g.size().x + 24.0, 30.0), egui::Sense::click());
-                        let p = ui.painter();
-                        if on {
-                            if crate::theme::css::palette(d).shadow {
-                                let c = egui::Color32::from_black_alpha(if d { 115 } else { 23 });
-                                p.add(egui::Shadow { offset: [0, 1], blur: 3, spread: 0, color: c }.as_shape(r, 8));
-                            }
-                            let ring = if d { egui::Color32::TRANSPARENT } else { egui::Color32::from_black_alpha(15) };
-                            p.rect(r, 8.0, v(ui, "seg-active-bg"), egui::Stroke::new(1.0, ring), egui::StrokeKind::Outside);
-                        } else if resp.hovered() {
-                            p.rect_filled(r, 8.0, v(ui, "sidebar-hover"));
-                        }
-                        let pos = r.center() - g.size() / 2.0;
-                        p.galley(pos, g.clone(), v(ui, "text-primary"));
-                        if on {
-                            p.galley(pos + egui::vec2(0.35, 0.0), g, v(ui, "text-primary"));
-                        }
-                        if resp.clicked() {
-                            tab = t;
-                        }
-                    }
-                });
             })
             .response
             .rect;
         ui.painter().hline(head.x_range(), head.bottom() - 0.5, egui::Stroke::new(1.0, v(ui, "toolbar-border")));
-        // Body.
-        let max_h = (ctx.content_rect().height() - 200.0).max(240.0);
-        egui::ScrollArea::vertical().max_height(max_h).auto_shrink([false, true]).show(ui, |ui| {
-            egui::Frame::new().fill(v(ui, "content-bg")).inner_margin(egui::Margin::same(20)).show(ui, |ui| {
+        // Body: categories on the left, the selected page on the right. One height for every page.
+        let body_h = (ctx.content_rect().height() - 200.0).clamp(240.0, 560.0);
+        let (body, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), body_h), egui::Sense::hover());
+        let (side, page) = body.split_left_right_at_x(body.left() + SIDEBAR_W);
+        ui.painter().rect_filled(side, 0.0, v(ui, "sidebar-bg"));
+        ui.painter().rect_filled(page, 0.0, v(ui, "content-bg"));
+        ui.painter().vline(side.right() - 0.5, side.y_range(), egui::Stroke::new(1.0, v(ui, "sidebar-border")));
+        let mut nav = ui.new_child(egui::UiBuilder::new().id_salt("settings_nav").max_rect(side.shrink(10.0)));
+        nav.spacing_mut().item_spacing.y = 4.0;
+        for (t, icon, tint, label) in TABS {
+            if nav_item(&mut nav, icon, tint, label, tab == t).clicked() {
+                tab = t;
+            }
+        }
+        let mut content = ui.new_child(egui::UiBuilder::new().id_salt("settings_page").max_rect(page));
+        // A scroll position per page.
+        egui::ScrollArea::vertical().id_salt(tab as u8).auto_shrink(false).show(&mut content, |ui| {
+            egui::Frame::new().inner_margin(egui::Margin::same(20)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.spacing_mut().item_spacing.y = 16.0;
                 ui.spacing_mut().interact_size.y = CONTROL_H;
-                if matches!(tab, Tab::Appearance) {
-                    let min_h = row_height(ui);
-                    let mut tallest = 0.0_f32;
-                    ui.columns(2, |c| {
-                        c[0].spacing_mut().interact_size.y = CONTROL_H;
-                        c[1].spacing_mut().interact_size.y = CONTROL_H;
-                        tallest = tallest.max(appearance_card(&mut c[0], s, min_h));
-                        tallest = tallest.max(typography_card(&mut c[1], s, min_h));
-                    });
-                    let want = tallest;
-                    if (want - min_h).abs() > 0.5 {
-                        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::NULL.with("settings_row_h"), want));
-                        ui.ctx().request_repaint();
+                match tab {
+                    Tab::General => general_card(ui, s),
+                    Tab::Appearance => {
+                        appearance_card(ui, s);
+                        typography_card(ui, s);
                     }
-                    editor_card(ui, s);
-                }
-                if matches!(tab, Tab::History) {
-                    history_card(ui, s);
-                }
-                if matches!(tab, Tab::Other) {
-                    diff_card(ui, s);
-                    pull_card(ui, s);
-                    general_card(ui, s);
+                    Tab::Editor => {
+                        editor_card(ui, s);
+                        file_limit_card(ui, s);
+                    }
+                    Tab::History => history_card(ui, s),
+                    Tab::Diff => {
+                        diff_card(ui, s);
+                        merge_card(ui, s);
+                    }
+                    Tab::Pull => pull_card(ui, s),
                 }
             });
         });
@@ -823,7 +851,7 @@ pub fn show(ctx: &egui::Context, open: &mut bool, s: &mut Settings) -> bool {
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
-                    if ctrl_button(ui, "Reset Defaults", egui::vec2(0.0, CONTROL_H)).clicked() {
+                    if ctrl_button(ui, "Reset Defaults", egui::vec2(112.0, CONTROL_H)).clicked() {
                         reset_defaults(s);
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

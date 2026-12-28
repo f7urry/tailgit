@@ -3,6 +3,8 @@
 //! It is deliberately simple (no multi-line state): keywords, strings, numbers, comments,
 //! annotations, method names, constants and field declarations are enough to read a diff.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use eframe::egui::{
     text::{LayoutJob, TextFormat},
     Color32, FontId,
@@ -74,6 +76,15 @@ pub struct Palette {
     pub conflict_fill: Color32,
     pub conflict_mark: Color32,
     pub thumb: Color32,
+    /// Color code by syntax; otherwise everything uses `text`.
+    pub highlight: bool,
+}
+
+static HIGHLIGHT: AtomicBool = AtomicBool::new(true);
+
+/// Turns syntax colors on or off for every palette read from now on.
+pub fn set_highlight(on: bool) {
+    HIGHLIGHT.store(on, Ordering::Relaxed);
 }
 
 /// Colours of the active editor scheme (see `theme::css`, `/* @kind: editor */`).
@@ -114,6 +125,7 @@ impl Palette {
             conflict_fill: v("merge-conflict-fill"),
             conflict_mark: v("merge-conflict-mark"),
             thumb: v("editor-thumb"),
+            highlight: HIGHLIGHT.load(Ordering::Relaxed),
         }
     }
 
@@ -304,6 +316,11 @@ pub fn tokenize(line: &str, lang: Lang) -> Vec<(usize, usize, Kind)> {
 pub fn job(text: &str, lang: Lang, pal: &Palette, font: &FontId, line_height: f32) -> LayoutJob {
     let mut job = LayoutJob::default();
     job.wrap.max_width = f32::INFINITY;
+    let tokens = |line: &str| match (pal.highlight, line.is_empty()) {
+        (true, _) => tokenize(line, lang),
+        (false, true) => Vec::new(),
+        (false, false) => vec![(0, line.len(), Kind::Plain)],
+    };
     let fmt = |k: Kind| TextFormat {
         font_id: font.clone(),
         color: pal.color(k),
@@ -316,7 +333,7 @@ pub fn job(text: &str, lang: Lang, pal: &Palette, font: &FontId, line_height: f3
             Some(b) => (b, "\n"),
             None => (raw, ""),
         };
-        for (s, e, k) in tokenize(body, lang) {
+        for (s, e, k) in tokens(body) {
             job.append(&body[s..e], 0.0, fmt(k));
         }
         if !nl.is_empty() {
@@ -327,4 +344,24 @@ pub fn job(text: &str, lang: Lang, pal: &Palette, font: &FontId, line_height: f3
         job.append("", 0.0, fmt(Kind::Plain));
     }
     job
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn highlight_off_uses_only_the_text_color() {
+        let code = "public class A {\n\n    // note\n}";
+        let mut pal = palette(false);
+        let colors = |pal: &Palette| {
+            let job = job(code, Lang::Java, pal, &FontId::monospace(12.0), 18.0);
+            assert_eq!(job.text, code);
+            job.sections.iter().map(|s| (s.format.color, s.format.italics)).collect::<Vec<_>>()
+        };
+        pal.highlight = true;
+        assert!(colors(&pal).iter().any(|(c, _)| *c == pal.keyword));
+        pal.highlight = false;
+        assert!(colors(&pal).iter().all(|(c, italics)| *c == pal.text && !italics));
+    }
 }

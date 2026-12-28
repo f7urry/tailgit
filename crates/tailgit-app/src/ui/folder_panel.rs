@@ -2,6 +2,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use eframe::egui::{self, Color32, RichText};
 
@@ -24,6 +25,8 @@ pub struct OpenFile {
     pub content: String,
     pub saved_content: String,
     pub binary_or_error: Option<String>,
+    /// Over the size limit, so never read.
+    pub too_large: bool,
 }
 
 impl OpenFile {
@@ -195,13 +198,42 @@ impl FolderState {
     }
 }
 
+const MB: u64 = 1024 * 1024;
+
+/// Larger files are not loaded: laying out their text would stall the window.
+static MAX_OPEN_BYTES: AtomicU64 = AtomicU64::new(MB);
+
+/// Limits the choice in Preferences.
+pub const MAX_OPEN_MB: std::ops::RangeInclusive<u32> = 1..=20;
+
+/// Sets the largest file the editor opens, for every file read from now on.
+pub fn set_max_open_mb(mb: u32) {
+    let mb = mb.clamp(*MAX_OPEN_MB.start(), *MAX_OPEN_MB.end());
+    MAX_OPEN_BYTES.store(u64::from(mb) * MB, Ordering::Relaxed);
+}
+
 fn read_open_file(path: PathBuf, rel_path: String) -> OpenFile {
+    read_open_file_up_to(path, rel_path, MAX_OPEN_BYTES.load(Ordering::Relaxed))
+}
+
+fn read_open_file_up_to(path: PathBuf, rel_path: String, limit: u64) -> OpenFile {
+    // Checked before reading, so a huge file never reaches memory.
+    if std::fs::metadata(&path).is_ok_and(|m| m.len() > limit) {
+        return OpenFile {
+            path,
+            rel_path,
+            content: String::new(),
+            saved_content: String::new(),
+            binary_or_error: Some(format!("File is too large to load (over {} MB)", limit / MB)),
+            too_large: true,
+        };
+    }
     let (content, binary_or_error) = match std::fs::read(&path).map(String::from_utf8) {
         Ok(Ok(text)) => (text, None),
         Ok(Err(_)) => (String::new(), Some("Binary or non-UTF-8 file cannot be edited here.".into())),
         Err(e) => (String::new(), Some(format!("Failed to read file: {e}"))),
     };
-    OpenFile { path, rel_path, saved_content: content.clone(), content, binary_or_error }
+    OpenFile { path, rel_path, saved_content: content.clone(), content, binary_or_error, too_large: false }
 }
 
 fn list_workspace_files(root: &Path) -> Vec<String> {
@@ -723,6 +755,8 @@ pub fn show_editor(ui: &mut egui::Ui, view: &mut RepoView) {
     let is_dirty = file.is_dirty();
     let rel_path = file.rel_path.clone();
     let binary_or_error = file.binary_or_error.clone();
+    let too_large = file.too_large;
+    let file_path = file.path.clone();
     let save_shortcut = is_dirty && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::S));
 
     let mut do_save = save_shortcut;
@@ -749,11 +783,15 @@ pub fn show_editor(ui: &mut egui::Ui, view: &mut RepoView) {
             ui.label(RichText::new("● Modified").small().color(crate::theme::sys::orange(dark)));
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let enabled = showing_changes || (has_changes && !is_dirty);
+            let enabled = showing_changes || (has_changes && !is_dirty && !too_large);
             let toggle = ui
                 .add_enabled(enabled, egui::Button::new("Show changes").selected(showing_changes))
                 .on_hover_text(if showing_changes { "Back to editing the file" } else { "Show the uncommitted changes of this file" })
-                .on_disabled_hover_text(if is_dirty { "Save or discard your edits first" } else { "No uncommitted changes" });
+                .on_disabled_hover_text(match (is_dirty, too_large) {
+                    (true, _) => "Save or discard your edits first",
+                    (_, true) => "File is too large to load",
+                    _ => "No uncommitted changes",
+                });
             if toggle.clicked() {
                 do_toggle_changes = true;
             }
@@ -839,7 +877,16 @@ pub fn show_editor(ui: &mut egui::Ui, view: &mut RepoView) {
     }
 
     if let Some(err) = binary_or_error {
-        ui.centered_and_justified(|ui| ui.weak(err));
+        ui.vertical_centered(|ui| {
+            ui.add_space((ui.available_height() / 2.0 - 50.0).max(0.0));
+            ui.label(RichText::new("Could not open file").size(18.0));
+            ui.add_space(4.0);
+            ui.label(err);
+            ui.add_space(4.0);
+            if file_path.is_file() && ui.button("Open in Default App").clicked() {
+                super::open_file_manager(&file_path.to_string_lossy());
+            }
+        });
         return;
     }
 
@@ -1043,6 +1090,23 @@ mod tests {
         h.until("staged diff", |h| h.sees("Unstage"));
         h.click("Show changes");
         assert!(h.view.folder.changes.is_none() && h.sees("line 1\n"));
+    }
+
+    #[test]
+    fn files_over_one_megabyte_are_not_loaded() {
+        let mut h = Harness::new("large");
+        let limit = MB as usize;
+        std::fs::write(h.dir.join("over.txt"), "x".repeat(limit + 1)).unwrap();
+        std::fs::write(h.dir.join("fits.txt"), "x\n".repeat(limit / 2)).unwrap();
+        h.open("over.txt");
+        assert!(h.sees("Could not open file") && h.sees("File is too large to load") && h.sees("Open in Default App"));
+        assert!(h.view.folder.open_file.as_ref().unwrap().content.is_empty());
+        let path = h.view.folder.root.join("fits.txt");
+        assert!(read_open_file(path, "fits.txt".into()).binary_or_error.is_none());
+        // A higher limit lets the same file in.
+        let over = h.view.folder.root.join("over.txt");
+        let file = read_open_file_up_to(over, "over.txt".into(), 2 * MB);
+        assert!(!file.too_large && file.content.len() == limit + 1);
     }
 
     #[test]
