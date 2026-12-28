@@ -701,6 +701,7 @@ fn body(ui: &mut egui::Ui, dialog: &mut Dialog) -> Outcome {
                                     Source::WorkTree
                                 };
                                 out = Outcome::OpenDiff(DiffRequest {
+                                    full: false,
                                     title: c.path.clone(),
                                     old,
                                     old_path: c.old_path.clone().unwrap_or_else(|| c.path.clone()),
@@ -753,6 +754,7 @@ fn body(ui: &mut egui::Ui, dialog: &mut Dialog) -> Outcome {
                             );
                             if ui.add(egui::Button::new(text).frame_when_inactive(false).truncate()).clicked() {
                                 out = Outcome::OpenDiff(DiffRequest {
+                                    full: false,
                                     title: format!("{path} (vs {})", c.short_hash()),
                                     old: Source::Revision(c.hash.clone()),
                                     old_path: old_path.clone(),

@@ -136,6 +136,7 @@ pub(super) fn tab_panels(
                     .show_separator_line(true)
                     .resizable(true)
                     .default_size(440.0)
+                    .min_size(260.0)
                     .show(ui, |ui| list(ui, view, settings));
             }
             let mut action = None;

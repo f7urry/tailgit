@@ -3,11 +3,12 @@
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 
-use eframe::egui::{self, Color32, FontId, RichText};
+use eframe::egui::{self, Color32, RichText};
 
-use crate::repo::RepoView;
+use crate::repo::{DiffView, RepoView};
 use crate::settings::Settings;
 use crate::ui::conflicts::syntax::{self, Lang};
+use crate::ui::diff_view::{self, HeaderCtx};
 
 #[derive(Debug, Clone)]
 pub struct FsEntry {
@@ -58,6 +59,12 @@ pub struct FolderState {
     pub tree_error: Option<String>,
     pub creating: Option<CreatePrompt>,
     pub open_file: Option<OpenFile>,
+    /// Uncommitted changes of the open file, shown instead of its text ("Show changes").
+    pub changes: Option<DiffView>,
+    /// Line at the top of the text editor (0-based, with the scrolled part of it).
+    pub top_line: f32,
+    /// One-shot: line to scroll the text editor to.
+    pub restore_line: Option<f32>,
     pub pending_open: Option<PathBuf>,
 }
 
@@ -73,6 +80,9 @@ impl FolderState {
             tree_error: None,
             creating: None,
             open_file: None,
+            changes: None,
+            top_line: 0.0,
+            restore_line: None,
             pending_open: None,
         }
     }
@@ -159,36 +169,16 @@ impl FolderState {
         self.pending_open = None;
         self.selected = Some(path.clone());
         let rel_path = self.rel_display(&path);
-        match std::fs::read(&path) {
-            Ok(bytes) => match String::from_utf8(bytes) {
-                Ok(text) => {
-                    self.open_file = Some(OpenFile {
-                        path,
-                        rel_path,
-                        saved_content: text.clone(),
-                        content: text,
-                        binary_or_error: None,
-                    });
-                }
-                Err(_) => {
-                    self.open_file = Some(OpenFile {
-                        path,
-                        rel_path,
-                        content: String::new(),
-                        saved_content: String::new(),
-                        binary_or_error: Some("Binary or non-UTF-8 file cannot be edited here.".into()),
-                    });
-                }
-            },
-            Err(e) => {
-                self.open_file = Some(OpenFile {
-                    path,
-                    rel_path,
-                    content: String::new(),
-                    saved_content: String::new(),
-                    binary_or_error: Some(format!("Failed to read file: {e}")),
-                });
-            }
+        self.changes = None;
+        self.top_line = 0.0;
+        self.restore_line = None;
+        self.open_file = Some(read_open_file(path, rel_path));
+    }
+
+    /// Re-reads the open file after a git operation; unsaved edits are kept.
+    pub fn reload_if_clean(&mut self) {
+        if let Some(f) = self.open_file.as_mut().filter(|f| !f.is_dirty()) {
+            *f = read_open_file(f.path.clone(), f.rel_path.clone());
         }
     }
 
@@ -203,6 +193,15 @@ impl FolderState {
         file.saved_content = file.content.clone();
         Ok(())
     }
+}
+
+fn read_open_file(path: PathBuf, rel_path: String) -> OpenFile {
+    let (content, binary_or_error) = match std::fs::read(&path).map(String::from_utf8) {
+        Ok(Ok(text)) => (text, None),
+        Ok(Err(_)) => (String::new(), Some("Binary or non-UTF-8 file cannot be edited here.".into())),
+        Err(e) => (String::new(), Some(format!("Failed to read file: {e}"))),
+    };
+    OpenFile { path, rel_path, saved_content: content.clone(), content, binary_or_error }
 }
 
 fn list_workspace_files(root: &Path) -> Vec<String> {
@@ -729,18 +728,34 @@ pub fn show_editor(ui: &mut egui::Ui, view: &mut RepoView) {
     let mut do_save = save_shortcut;
     let mut do_discard = false;
     let mut do_close = false;
+    let mut do_toggle_changes = false;
+    let showing_changes = view.folder.changes.is_some();
+    let has_changes = view.file_changes_request().is_some();
 
     ui.horizontal(|ui| {
         if ui.button("\u{f060} Overview").on_hover_text("Close the file and show the workspace overview").clicked() {
             do_close = true;
         }
-        ui.label(RichText::new(format!("\u{f15b} {rel_path}")).strong());
+        if ui.button("\u{f00d}").on_hover_text("Close file").clicked() {
+            do_close = true;
+        }
+        ui.scope(|ui| {
+            // Leave room for the buttons on the right, or a long path pushes them off the panel.
+            let reserved = if is_dirty { 380.0 } else { 140.0 };
+            ui.set_max_width((ui.available_width() - reserved).max(60.0));
+            ui.add(egui::Label::new(RichText::new(format!("\u{f15b} {rel_path}")).strong()).truncate());
+        });
         if is_dirty {
             ui.label(RichText::new("● Modified").small().color(crate::theme::sys::orange(dark)));
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.button("\u{f00d}").on_hover_text("Close file").clicked() {
-                do_close = true;
+            let enabled = showing_changes || (has_changes && !is_dirty);
+            let toggle = ui
+                .add_enabled(enabled, egui::Button::new("Show changes").selected(showing_changes))
+                .on_hover_text(if showing_changes { "Back to editing the file" } else { "Show the uncommitted changes of this file" })
+                .on_disabled_hover_text(if is_dirty { "Save or discard your edits first" } else { "No uncommitted changes" });
+            if toggle.clicked() {
+                do_toggle_changes = true;
             }
             if is_dirty {
                 if ui.button("Discard").on_hover_text("Discard unsaved changes").clicked() {
@@ -803,11 +818,25 @@ pub fn show_editor(ui: &mut egui::Ui, view: &mut RepoView) {
     }
     if do_close {
         view.folder.open_file = None;
+        view.folder.changes = None;
         view.folder.pending_open = None;
         return;
     }
+    if do_toggle_changes {
+        view.toggle_file_changes();
+    }
 
     ui.separator();
+
+    if let Some(diff) = view.folder.changes.as_mut() {
+        // Always unified: that is the view with the staging actions.
+        let mut side_by_side = false;
+        let header = HeaderCtx { on_disk: true, embedded: true };
+        if let Some(action) = diff_view::show(ui, diff, &mut side_by_side, false, &header).action {
+            view.apply_diff_action(action);
+        }
+        return;
+    }
 
     if let Some(err) = binary_or_error {
         ui.centered_and_justified(|ui| ui.weak(err));
@@ -820,15 +849,19 @@ pub fn show_editor(ui: &mut egui::Ui, view: &mut RepoView) {
 
     let lang = Lang::from_path(&file.rel_path);
     let pal = syntax::palette(dark);
-    let font = FontId::monospace(13.0);
-    let line_h = 19.0;
+    let font = super::settings_window::editor_font(ui.ctx());
+    let line_h = super::settings_window::editor_line_height(ui.ctx());
+    let char_w = ui.fonts_mut(|f| f.glyph_width(&font, '0'));
     let line_count = file.content.split('\n').count().max(1);
     let digits = line_count.to_string().len().max(2);
-    let gutter_w = digits as f32 * 8.5 + 16.0;
+    let gutter_w = digits as f32 * char_w + 16.0;
 
-    egui::ScrollArea::both()
-        .id_salt(("folder_editor_scroll", &file.path))
-        .auto_shrink([false, false])
+    let mut area = egui::ScrollArea::both().id_salt(("folder_editor_scroll", &file.path)).auto_shrink([false, false]);
+    if let Some(line) = view.folder.restore_line.take() {
+        let max = (line_count as f32 * line_h - ui.available_height()).max(0.0);
+        area = area.vertical_scroll_offset((line * line_h).min(max));
+    }
+    let scroll = area
         .show(ui, |ui| {
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
@@ -842,6 +875,7 @@ pub fn show_editor(ui: &mut egui::Ui, view: &mut RepoView) {
                     egui::Label::new(
                         RichText::new(gutter)
                             .font(font.clone())
+                            .line_height(Some(line_h))
                             .color(pal.lineno),
                     )
                     .selectable(false),
@@ -859,4 +893,237 @@ pub fn show_editor(ui: &mut egui::Ui, view: &mut RepoView) {
                 );
             });
         });
+    view.folder.top_line = scroll.state.clamped_offset().y / line_h;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::process::Command;
+    use std::time::{Duration, Instant};
+
+    /// Drives the real editor panel without a window: finds buttons by their text and clicks them.
+    struct Harness {
+        dir: PathBuf,
+        ctx: egui::Context,
+        view: RepoView,
+        texts: Vec<(String, egui::Rect)>,
+    }
+
+    impl Drop for Harness {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    fn git(dir: &Path, args: &[&str]) -> String {
+        let out = Command::new("git").arg("-C").arg(dir).args(args).output().unwrap();
+        assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8(out.stdout).unwrap()
+    }
+
+    fn collect(shape: &egui::Shape, out: &mut Vec<(String, egui::Rect)>) {
+        match shape {
+            egui::Shape::Text(t) => out.push((t.galley.text().to_string(), t.visual_bounding_rect())),
+            egui::Shape::Vec(v) => v.iter().for_each(|s| collect(s, out)),
+            _ => {}
+        }
+    }
+
+    impl Harness {
+        fn new(name: &str) -> Harness {
+            let dir = std::env::temp_dir().join(format!("tailgit-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            git(&dir, &["init", "-q"]);
+            git(&dir, &["config", "user.name", "t"]);
+            git(&dir, &["config", "user.email", "t@example.com"]);
+            git(&dir, &["config", "core.autocrlf", "false"]);
+            let base: String = (1..=30).map(|n| format!("line {n}\n")).collect();
+            std::fs::write(dir.join("a.txt"), &base).unwrap();
+            std::fs::write(dir.join("clean.txt"), "clean\n").unwrap();
+            git(&dir, &["add", "."]);
+            git(&dir, &["commit", "-q", "-m", "base"]);
+            std::fs::write(dir.join("a.txt"), base.replace("line 5\n", "FIVE\n").replace("line 25\n", "TWENTYFIVE\n")).unwrap();
+            std::fs::write(dir.join("new.txt"), "brand new\n").unwrap();
+            let ctx = egui::Context::default();
+            let view = RepoView::new(git_core::Git::open(&dir).unwrap(), &ctx);
+            let mut h = Harness { dir, ctx, view, texts: Vec::new() };
+            h.until("status", |h| !h.view.status.is_empty());
+            h
+        }
+
+        fn frame(&mut self, events: Vec<egui::Event>) {
+            self.view.poll();
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1100.0, 900.0))),
+                events,
+                ..Default::default()
+            };
+            let view = &mut self.view;
+            let mut out = self.ctx.clone().run_ui(input, |ui| {
+                egui::CentralPanel::default().show(ui, |ui| show_editor(ui, view));
+                crate::ui::dialogs::show(ui.ctx(), view);
+            });
+            out.textures_delta.clear();
+        self.texts.clear();
+            out.shapes.iter().for_each(|s| collect(&s.shape, &mut self.texts));
+        }
+
+        fn until(&mut self, what: &str, done: impl Fn(&Harness) -> bool) {
+            let start = Instant::now();
+            while !done(self) {
+                assert!(start.elapsed() < Duration::from_secs(20), "timed out: {what}; on screen: {:?}", self.texts);
+                std::thread::sleep(Duration::from_millis(10));
+                self.frame(vec![]);
+            }
+        }
+
+        fn find(&self, text: &str) -> Option<egui::Rect> {
+            self.texts.iter().find(|(t, _)| t == text).map(|(_, r)| *r)
+        }
+
+        fn sees(&self, part: &str) -> bool {
+            self.texts.iter().any(|(t, _)| t.contains(part))
+        }
+
+        fn click(&mut self, text: &str) {
+            self.until(text, |h| h.find(text).is_some());
+            let pos = self.find(text).unwrap().center();
+            self.frame(vec![egui::Event::PointerMoved(pos)]);
+            for pressed in [true, false] {
+                self.frame(vec![egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: Default::default(),
+                }]);
+            }
+            self.frame(vec![]);
+        }
+
+        fn open(&mut self, name: &str) {
+            let path = self.view.folder.root.join(name);
+            self.view.folder.load_file(path);
+            self.frame(vec![]);
+            self.frame(vec![]);
+        }
+    }
+
+    #[test]
+    fn close_button_sits_next_to_overview() {
+        let mut h = Harness::new("header");
+        h.open("a.txt");
+        let (overview, close, path) =
+            (h.find("\u{f060} Overview").unwrap(), h.find("\u{f00d}").unwrap(), h.find("\u{f15b} a.txt").unwrap());
+        assert!(overview.right() < close.left() && close.right() < path.left());
+        h.click("\u{f00d}");
+        assert!(h.view.folder.open_file.is_none());
+        h.open("a.txt");
+        h.click("\u{f060} Overview");
+        assert!(h.view.folder.open_file.is_none());
+    }
+
+    #[test]
+    fn show_changes_stages_block_by_block() {
+        let mut h = Harness::new("stage");
+        h.open("a.txt");
+        h.click("Show changes");
+        h.until("diff", |h| h.sees("Stage"));
+        // The whole file stays visible, including lines far from any change.
+        assert!(!h.sees("unchanged line(s)") && h.sees("line 1") && h.sees("line 15") && h.sees("line 30"));
+        assert!(!h.sees("Side-by-side") && h.view.diff.is_none());
+        h.click("\u{f055} Stage");
+        let dir = h.dir.clone();
+        h.until("first block staged", |h| h.view.busy.is_none() && h.sees("TWENTYFIVE") && git(&dir, &["diff", "--cached"]).contains("+FIVE"));
+        assert!(!git(&dir, &["diff", "--cached"]).contains("TWENTYFIVE"));
+        h.until("one block left", |h| h.texts.iter().filter(|(t, _)| t == "\u{f055} Stage").count() == 1);
+        h.click("\u{f055} Stage");
+        // Nothing unstaged is left, so the staged diff takes over.
+        h.until("staged diff", |h| h.sees("Unstage"));
+        h.click("Show changes");
+        assert!(h.view.folder.changes.is_none() && h.sees("line 1\n"));
+    }
+
+    #[test]
+    fn show_changes_keeps_the_top_line() {
+        let mut h = Harness::new("topline");
+        let long: String = (1..=500).map(|n| format!("row {n}\n")).collect();
+        std::fs::write(h.dir.join("long.txt"), &long).unwrap();
+        git(&h.dir, &["add", "long.txt"]);
+        // Changes above the visible part shift the diff rows against the line numbers.
+        std::fs::write(h.dir.join("long.txt"), long.replace("row 3\n", "a\nb\nc\n").replace("row 50\n", "")).unwrap();
+        h.view.jobs.load_status();
+        h.until("status", |h| h.view.status.iter().any(|e| e.path == "long.txt"));
+        h.open("long.txt");
+        h.view.folder.restore_line = Some(200.0);
+        h.frame(vec![]);
+        h.frame(vec![]);
+        assert!((h.view.folder.top_line - 200.0).abs() < 0.1);
+        h.click("Show changes");
+        // Line 201 of the new file is "row 200": two lines more, one less.
+        h.until("diff", |h| h.view.folder.changes.as_ref().is_some_and(|c| c.data.is_some() && !c.restore) && h.sees("row 200"));
+        h.frame(vec![]);
+        assert!((h.view.folder.changes.as_ref().unwrap().top_line - 200.0).abs() < 0.1);
+        assert!(!h.sees("row 198"));
+        h.click("Show changes");
+        h.frame(vec![]);
+        assert!((h.view.folder.top_line - 200.0).abs() < 0.1);
+    }
+
+    #[test]
+    fn clicking_the_change_strip_scrolls_there() {
+        let mut h = Harness::new("strip");
+        let long: String = (1..=500).map(|n| format!("row {n}\n")).collect();
+        std::fs::write(h.dir.join("long.txt"), &long).unwrap();
+        git(&h.dir, &["add", "long.txt"]);
+        std::fs::write(h.dir.join("long.txt"), long.replace("row 3\n", "THREE\n").replace("row 480\n", "LATE\n")).unwrap();
+        h.view.jobs.load_status();
+        h.until("status", |h| h.view.status.iter().any(|e| e.path == "long.txt"));
+        h.open("long.txt");
+        h.click("Show changes");
+        h.until("first change", |h| h.sees("THREE"));
+        assert!(!h.sees("LATE"));
+        // The panel is 1100x900 with an 8 point margin; the strip is its right edge.
+        let pos = egui::pos2(1100.0 - 8.0 - 4.0, 850.0);
+        h.frame(vec![egui::Event::PointerMoved(pos)]);
+        for pressed in [true, false] {
+            h.frame(vec![egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() }]);
+        }
+        h.until("late change", |h| h.sees("LATE") && !h.sees("THREE"));
+    }
+
+    #[test]
+    fn rollback_updates_the_open_text() {
+        let mut h = Harness::new("rollback");
+        h.open("a.txt");
+        h.click("Show changes");
+        h.click("Select lines");
+        h.until("selection buttons", |h| h.sees("Rollback 2 line(s)"));
+        h.click("Rollback 2 line(s)…");
+        assert!(h.view.dialog.is_some());
+        let crate::ui::dialogs::Dialog::Confirm { op, .. } = h.view.dialog.take().unwrap() else { panic!("confirm dialog") };
+        h.view.run(op);
+        h.until("rolled back", |h| h.view.folder.open_file.as_ref().unwrap().content.contains("line 5\n"));
+        let file = h.view.folder.open_file.as_ref().unwrap();
+        assert!(!file.is_dirty() && file.content.contains("TWENTYFIVE"));
+    }
+
+    #[test]
+    fn show_changes_needs_saved_changes() {
+        let mut h = Harness::new("enabled");
+        h.open("clean.txt");
+        h.click("Show changes");
+        assert!(h.view.folder.changes.is_none());
+        h.open("a.txt");
+        h.view.folder.open_file.as_mut().unwrap().content.push('x');
+        h.frame(vec![]);
+        h.click("Show changes");
+        assert!(h.view.folder.changes.is_none());
+        h.open("new.txt");
+        h.click("Show changes");
+        h.until("untracked diff", |h| h.sees("Stage") && h.sees("brand new"));
+        h.open("a.txt");
+        assert!(h.view.folder.changes.is_none());
+    }
 }

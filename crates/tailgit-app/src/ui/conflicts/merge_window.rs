@@ -27,9 +27,10 @@ use super::{accept_op, ask, elided, rich, Confirm, MergeEditor};
 use crate::ops::Op;
 use crate::repo::RepoView;
 use crate::settings::Settings;
+use crate::ui::settings_window::{editor_font, editor_line_height};
 
+/// Row height of the changes list; code rows follow the editor font size.
 const ROW_H: f32 = 22.0;
-const MONO: f32 = 13.0;
 const STRIPE_W: f32 = 14.0;
 const HBAR_H: f32 = 12.0;
 
@@ -121,29 +122,33 @@ struct Cx {
     font: FontId,
 }
 
-fn visible_rows(vis: &Rect, y: f32, n: usize) -> Range<usize> {
-    let a = ((vis.top() - y) / ROW_H).floor().max(0.0) as usize;
-    let b = (((vis.bottom() - y) / ROW_H).ceil().max(0.0) as usize).min(n);
+fn visible_rows(vis: &Rect, y: f32, n: usize, row_h: f32) -> Range<usize> {
+    let a = ((vis.top() - y) / row_h).floor().max(0.0) as usize;
+    let b = (((vis.bottom() - y) / row_h).ceil().max(0.0) as usize).min(n);
     a.min(n)..b
 }
 
 fn paint_lines(painter: &Painter, vis: &Rect, cx: &Cx, lines: &[String], x: f32, y: f32) {
-    for k in visible_rows(vis, y, lines.len()) {
+    let row_h = editor_line_height(painter.ctx());
+    for k in visible_rows(vis, y, lines.len(), row_h) {
         let body = lines[k].trim_end_matches(['\n', '\r']);
         if body.is_empty() {
             continue;
         }
-        let job = syntax::job(&body.replace('\t', "    "), cx.lang, &cx.pal, &cx.font, ROW_H);
+        let job = syntax::job(&body.replace('\t', "    "), cx.lang, &cx.pal, &cx.font, row_h);
         let g = painter.layout_job(job);
-        painter.galley(pos2(x, y + k as f32 * ROW_H), g, cx.pal.text);
+        painter.galley(pos2(x, y + k as f32 * row_h), g, cx.pal.text);
     }
 }
 
 fn paint_numbers(painter: &Painter, vis: &Rect, pal: &Palette, n: usize, first: usize, right_x: f32, y: f32) {
-    let font = FontId::monospace(12.0);
-    for k in visible_rows(vis, y, n) {
+    let row_h = editor_line_height(painter.ctx());
+    let mut font = editor_font(painter.ctx());
+    // The gutters are narrow, so numbers stop growing with the code.
+    font.size = (font.size - 1.0).min(14.0);
+    for k in visible_rows(vis, y, n, row_h) {
         painter.text(
-            pos2(right_x, y + k as f32 * ROW_H + ROW_H / 2.0),
+            pos2(right_x, y + k as f32 * row_h + row_h / 2.0),
             Align2::RIGHT_CENTER,
             (first + k + 1).to_string(),
             font.clone(),
@@ -566,7 +571,7 @@ fn panes(ui: &mut Ui, ed: &mut MergeEditor, pal: &Palette, modifier: bool) {
     let stripe = Rect::from_min_max(pos2(area.max.x - STRIPE_W, area.min.y), pos2(area.max.x, area.max.y - HBAR_H));
     let hbar_y = area.max.y - HBAR_H / 2.0;
 
-    let cx = Cx { lang: Lang::from_path(&ed.file.path), pal: *pal, font: FontId::monospace(MONO) };
+    let cx = Cx { lang: Lang::from_path(&ed.file.path), pal: *pal, font: editor_font(ui.ctx()) };
     let cw = ui.painter().layout_no_wrap("M".into(), cx.font.clone(), Color32::WHITE).size().x;
     let (content_w, pane_w) = {
         let m = ed.model.as_ref().expect("model");
@@ -857,10 +862,11 @@ fn changes_view(ui: &mut Ui, env: &Env, out: &mut Out, origin: f32) {
 /// One aligned row group: the left lines, the result lines (editable) and the right lines,
 /// joined by bands when it is a change.
 fn row(ui: &mut Ui, env: &Env, out: &mut Out, origin: f32, r: Row, change: Option<(usize, &MergeChange)>, edit: Edit) {
+    let row_h = editor_line_height(ui.ctx());
     let (g, cx) = (&env.geo, env.cx);
     let pal = &cx.pal;
     let (nl, nm, nr) = (r.left.len(), r.mid.len(), r.right.len());
-    let h = nl.max(nm).max(nr) as f32 * ROW_H;
+    let h = nl.max(nm).max(nr) as f32 * row_h;
     if h <= 0.0 {
         return;
     }
@@ -881,9 +887,9 @@ fn row(ui: &mut Ui, env: &Env, out: &mut Out, origin: f32, r: Row, change: Optio
         return;
     }
     let painter = ui.painter().with_clip_rect(vis);
-    let lb = Rect::from_min_max(pos2(g.lt.0, y), pos2(g.lt.1, y + nl as f32 * ROW_H));
-    let mb = Rect::from_min_max(pos2(g.rn.0, y), pos2(g.rt.1, y + nm as f32 * ROW_H));
-    let rb = Rect::from_min_max(pos2(g.rx.0, y), pos2(g.rx.1, y + nr as f32 * ROW_H));
+    let lb = Rect::from_min_max(pos2(g.lt.0, y), pos2(g.lt.1, y + nl as f32 * row_h));
+    let mb = Rect::from_min_max(pos2(g.rn.0, y), pos2(g.rt.1, y + nm as f32 * row_h));
+    let rb = Rect::from_min_max(pos2(g.rx.0, y), pos2(g.rx.1, y + nr as f32 * row_h));
 
     // Fills and bands.
     let (mut pend_l, mut pend_r) = (false, false);
@@ -961,9 +967,9 @@ fn row(ui: &mut Ui, env: &Env, out: &mut Out, origin: f32, r: Row, change: Optio
             Edit::Gap(i, _) => ("mw_gap", *i),
             _ => ("mw_chg", change.map_or(0, |(i, _)| i)),
         };
-        let ed_rect = Rect::from_min_size(pos2(mid_x, y), vec2(env.edit_w, nm as f32 * ROW_H));
+        let ed_rect = Rect::from_min_size(pos2(mid_x, y), vec2(env.edit_w, nm as f32 * row_h));
         let mut layouter = |ui: &Ui, buf: &dyn egui::TextBuffer, _wrap: f32| {
-            ui.painter().layout_job(syntax::job(buf.as_str(), cx.lang, pal, &cx.font, ROW_H))
+            ui.painter().layout_job(syntax::job(buf.as_str(), cx.lang, pal, &cx.font, row_h))
         };
         let edit_out = ui
             .scope_builder(UiBuilder::new().max_rect(ed_rect), |ui| {
@@ -1017,7 +1023,7 @@ fn row(ui: &mut Ui, env: &Env, out: &mut Out, origin: f32, r: Row, change: Optio
 
     // Gutter buttons: ✕ ≫ on the left, ≪ ✕ on the right, ✨ in the result gutter.
     if let Some((i, c)) = change {
-        let cy = y + ROW_H / 2.0;
+        let cy = y + row_h / 2.0;
         let tip = |base: &str| {
             if c.is_conflict() {
                 format!("{base}\nCtrl+click to resolve conflict")

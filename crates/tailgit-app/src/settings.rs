@@ -65,7 +65,10 @@ pub struct Settings {
     /// Interface (body) font size in points.
     #[serde(default = "default_ui_font_size")]
     pub ui_font_size: f32,
-    /// Diff view monospace font size in points.
+    /// Code font of the diff view, merge window and file editor: "System" (SF Mono) or an installed family.
+    #[serde(default = "default_editor_font")]
+    pub editor_font: String,
+    /// Code font size in points (diff view, merge window, file editor).
     #[serde(default = "default_diff_font_size")]
     pub diff_font_size: f32,
     /// Diff view: show the `-` / `+` marks in the gutter.
@@ -207,6 +210,8 @@ fn default_editor_dark_scheme() -> String { crate::theme::css::DEFAULT_EDITOR_DA
 fn default_ui_font_weight() -> f32 { 450.0 }
 fn default_ui_font_size() -> f32 { 13.0 }
 fn default_diff_font_size() -> f32 { 12.5 }
+
+fn default_editor_font() -> String { "System".into() }
 fn default_recent_limit() -> usize { 10 }
 fn yes() -> bool { true }
 fn default_quick_open_size() -> [f32; 2] { [640.0, 520.0] }

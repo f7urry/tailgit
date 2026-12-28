@@ -28,6 +28,7 @@ pub struct TailApp {
     applied_font: String,
     applied_size: f32,
     applied_weight: f32,
+    applied_editor_font: String,
 }
 
 
@@ -39,6 +40,7 @@ impl TailApp {
         let settings_font = settings.ui_font.clone();
         let settings_size = settings.ui_font_size;
         let settings_weight = settings.ui_font_weight;
+        let settings_editor_font = settings.editor_font.clone();
         let mut app = TailApp {
             path_input: String::new(),
             settings,
@@ -52,6 +54,7 @@ impl TailApp {
             applied_font: settings_font,
             applied_size: settings_size,
             applied_weight: settings_weight,
+            applied_editor_font: settings_editor_font,
         };
         crate::ui::settings_window::publish(&cc.egui_ctx, &app.settings);
         app.settings.log_columns = app.settings.log_columns.clone().sanitized();
@@ -104,10 +107,14 @@ impl eframe::App for TailApp {
                     crate::theme::apply_schemes(&ctx, &self.settings, false);
                 }
                 crate::theme::apply_text_options(&ctx, self.settings.text_hinting, self.settings.text_subpixel);
-                if self.settings.ui_font != self.applied_font || self.settings.ui_font_weight != self.applied_weight {
+                if self.settings.ui_font != self.applied_font
+                    || self.settings.ui_font_weight != self.applied_weight
+                    || self.settings.editor_font != self.applied_editor_font
+                {
+                    self.applied_editor_font = self.settings.editor_font.clone();
                     self.applied_font = self.settings.ui_font.clone();
                     self.applied_weight = self.settings.ui_font_weight;
-                    crate::theme::install_fonts(&ctx, &self.applied_font, self.applied_weight);
+                    crate::theme::install_fonts(&ctx, &self.applied_font, self.applied_weight, &self.applied_editor_font);
                 }
                 if self.settings.ui_font_size != self.applied_size {
                     self.applied_size = self.settings.ui_font_size;

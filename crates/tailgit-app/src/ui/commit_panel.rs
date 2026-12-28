@@ -37,29 +37,52 @@ pub fn show(ui: &mut egui::Ui, view: &mut RepoView, settings: &mut Settings) {
 
     let dark = ui.visuals().dark_mode;
     let v = |k: &str| crate::theme::var(dark, k);
-    let (muted, secondary) = (v("text-muted"), v("text-secondary"));
+    let muted = v("text-muted");
     let fid = ui.make_persistent_id("commit_file_filter");
     let mut filter: String = ui.data_mut(|d| d.get_temp(fid)).unwrap_or_default();
 
     egui::CentralPanel::default().frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(10, 8))).show(ui, |ui| {
         ui.spacing_mut().item_spacing = egui::vec2(8.0, 6.0);
         // ---- panel 1: Commit (amend + message + commit buttons)
-        let staged_count = RichText::new(format!("{} staged", staged.len())).size(12.0).color(secondary);
-        if panel_header(ui, "Commit", settings.commit_msg_collapsed, |ui| {
-            ui.label(staged_count);
-        }) {
+        let staged_count = format!("{} staged", staged.len());
+        if panel_header(ui, "Commit", settings.commit_msg_collapsed, &staged_count) {
             settings.commit_msg_collapsed = !settings.commit_msg_collapsed;
             settings.save();
         }
         if !settings.commit_msg_collapsed {
+            // Amend on the left; the commit button and its dropdown on the right.
             ui.horizontal(|ui| {
                 let mut amend = view.amend;
                 if ui.checkbox(&mut amend, "Amend").changed() {
                     actions.push(Action::Amend(amend));
                 }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 2.0;
+                    let can_commit = !busy
+                        && conflicts.is_empty()
+                        && !view.commit_message.trim().is_empty()
+                        && (!staged.is_empty() || view.amend);
+                    let commit = |push_after| {
+                        Action::Op(Op::Commit { message: view.commit_message.clone(), amend: view.amend, push_after })
+                    };
+                    // Right-to-left, so the arrow comes first.
+                    let more = design_button(ui, "\u{f078}", "", BtnKind::Primary, can_commit).on_hover_text("More commit actions");
+                    egui::Popup::menu(&more).show(|ui| {
+                        if ui.button("Commit and Push\u{2026}").clicked() {
+                            actions.push(commit(true));
+                            ui.close();
+                        }
+                    });
+                    let label = if view.amend { "Amend Commit" } else { "Commit" };
+                    if design_button(ui, "", label, BtnKind::Primary, can_commit).clicked() {
+                        actions.push(commit(false));
+                    }
+                });
             });
+            if !conflicts.is_empty() {
+                ui.colored_label(crate::theme::sys::orange(dark), "Resolve conflicts first");
+            }
             ui.add_space(2.0);
-            ui.label(RichText::new("Commit Message").size(12.5).color(v("text-primary")));
             egui::Frame::new()
                 .fill(v("input-bg"))
                 .stroke(egui::Stroke::new(1.0, v("input-border")))
@@ -77,23 +100,6 @@ pub fn show(ui: &mut egui::Ui, view: &mut RepoView, settings: &mut Settings) {
                         );
                     });
                 });
-            ui.horizontal(|ui| {
-                let can_commit = !busy
-                    && conflicts.is_empty()
-                    && !view.commit_message.trim().is_empty()
-                    && (!staged.is_empty() || view.amend);
-                let msg = view.commit_message.clone();
-                let label = if view.amend { "Amend Commit" } else { "Commit" };
-                if design_button(ui, "", label, BtnKind::Normal, can_commit).clicked() {
-                    actions.push(Action::Op(Op::Commit { message: msg.clone(), amend: view.amend, push_after: false }));
-                }
-                if design_button(ui, "", "Commit and Push\u{2026}", BtnKind::Primary, can_commit).clicked() {
-                    actions.push(Action::Op(Op::Commit { message: msg, amend: view.amend, push_after: true }));
-                }
-                if !conflicts.is_empty() {
-                    ui.colored_label(crate::theme::sys::orange(dark), "Resolve conflicts first");
-                }
-            });
         }
         ui.add_space(4.0);
         let r = ui.max_rect();
@@ -102,135 +108,126 @@ pub fn show(ui: &mut egui::Ui, view: &mut RepoView, settings: &mut Settings) {
 
         // ---- panel 2: Changes (toolbar + file sections)
         let total = conflicts.len() + staged.len() + unstaged.len() + untracked.len();
-        let file_count = RichText::new(format!("{total} files")).size(12.0).color(secondary);
+        let file_count = format!("{total} files");
         let mut tree = settings.commit_files_tree;
         // Tree mode: Some(true) = expand every folder this frame, Some(false) = collapse every folder.
         let mut force: Option<bool> = None;
         let collapsed = settings.commit_files_collapsed;
         let has_tracked = !staged.is_empty() || !unstaged.is_empty();
         let has_staged = !staged.is_empty();
-        if panel_header(ui, "Changes", collapsed, |ui| {
-            ui.label(file_count);
-            let r = ui
-                .add(egui::Button::new(RichText::new("\u{f0c5}").size(12.0).color(muted)).frame_when_inactive(false).corner_radius(4.0).min_size(egui::vec2(24.0, 22.0)))
-                .on_hover_text("Patch");
-            egui::Popup::menu(&r).show(|ui| {
-                if ui.add_enabled(has_tracked, egui::Button::new("Create Patch from Changes…")).clicked() {
-                    ui.close();
-                    if let Some(dest) = super::patch::save_patch("changes.patch") {
-                        actions.push(Action::Op(Op::CreatePatchFromChanges { staged_only: false, dest }));
-                    }
-                }
-                if ui.add_enabled(has_staged, egui::Button::new("Create Patch from Staged…")).clicked() {
-                    ui.close();
-                    if let Some(dest) = super::patch::save_patch("staged.patch") {
-                        actions.push(Action::Op(Op::CreatePatchFromChanges { staged_only: true, dest }));
-                    }
-                }
-                ui.separator();
-                if ui.add_enabled(!busy, egui::Button::new("Apply Patch…")).clicked() {
-                    ui.close();
-                    if let Some(d) = super::patch::apply_patch_dialog() {
-                        actions.push(Action::Dialog(d));
-                    }
-                }
-            });
-            if !collapsed {
-                ui.add_space(4.0);
-                // Right-to-left: tree first so the pair reads "flat, tree".
-                for (is_tree, glyph, hover) in [(true, "\u{f0e8}", "Tree view"), (false, "\u{f03a}", "Flat view")] {
-                    let icon = RichText::new(glyph).size(12.0).color(if tree == is_tree { v("text-primary") } else { muted });
-                    if ui
-                        .add(egui::Button::selectable(tree == is_tree, icon).corner_radius(4.0).min_size(egui::vec2(24.0, 22.0)))
-                        .on_hover_text(hover)
-                        .clicked()
-                    {
-                        tree = is_tree;
-                    }
-                }
-                if tree {
-                    ui.add_space(4.0);
-                    for (open, glyph, hover) in [(false, "\u{f102}", "Collapse all folders"), (true, "\u{f103}", "Expand all folders")] {
-                        let icon = RichText::new(glyph).size(12.0).color(muted);
-                        if ui
-                            .add(egui::Button::new(icon).frame_when_inactive(false).corner_radius(4.0).min_size(egui::vec2(24.0, 22.0)))
-                            .on_hover_text(hover)
-                            .clicked()
-                        {
-                            force = Some(open);
-                        }
-                    }
-                }
-            }
-        }) {
+        if panel_header(ui, "Changes", collapsed, &file_count) {
             settings.commit_files_collapsed = !settings.commit_files_collapsed;
-            settings.save();
-        }
-        if tree != settings.commit_files_tree {
-            settings.commit_files_tree = tree;
             settings.save();
         }
         if settings.commit_files_collapsed {
             return;
         }
 
-        // ---- toolbar: Stage All / Unstage All / Rollback + file filter
+        // ---- toolbar: view dropdown on the left; stage, unstage, rollback and patch on the right
         ui.horizontal(|ui| {
-            if design_button(ui, "\u{f00c}", "Stage All", BtnKind::Normal, !busy).clicked() {
-                actions.push(Action::Op(Op::StageAll));
+            ui.spacing_mut().item_spacing.x = 2.0;
+            let glyph = if tree { "\u{f0e8}" } else { "\u{f03a}" };
+            let view_button = icon_button(ui, &format!("{glyph}  \u{f078}"), true).on_hover_text("View as");
+            egui::Popup::menu(&view_button).show(|ui| {
+                for (is_tree, label) in [(false, "\u{f03a}  Flat view"), (true, "\u{f0e8}  Tree view")] {
+                    if ui.selectable_label(tree == is_tree, label).clicked() {
+                        tree = is_tree;
+                        ui.close();
+                    }
+                }
+            });
+            if tree {
+                for (open, glyph, hover) in [(true, "\u{f103}", "Expand all folders"), (false, "\u{f102}", "Collapse all folders")] {
+                    if icon_button(ui, glyph, true).on_hover_text(hover).clicked() {
+                        force = Some(open);
+                    }
+                }
             }
-            let staged_paths: Vec<String> = staged.iter().map(|e| e.path.clone()).collect();
-            if design_button(ui, "\u{f066}", "Unstage All", BtnKind::Normal, !busy && !staged_paths.is_empty()).clicked() {
-                actions.push(Action::Op(Op::Unstage(staged_paths)));
-            }
-            // Target: the clicked file if any, otherwise every checked (staged) file.
-            let clicked: Option<StatusEntry> = selection
-                .as_ref()
-                .and_then(|(_, path)| view.status.iter().find(|e| &e.path == path).cloned());
-            let targets: Vec<StatusEntry> = match clicked {
-                Some(e) => vec![e],
-                None => staged.clone(),
-            };
-            let hover = match targets.as_slice() {
-                [] => "Nothing to roll back".to_string(),
-                [e] if e.is_untracked() => format!("Delete untracked '{}' from disk", e.path),
-                [e] => format!("Discard all changes to '{}' and restore from HEAD", e.path),
-                many => format!("Discard all changes to {} checked files and restore from HEAD", many.len()),
-            };
-            if design_button(ui, "\u{f0e2}", "Rollback", BtnKind::Normal, !busy && !targets.is_empty())
-                .on_hover_text(hover)
-                .clicked()
-            {
-                actions.push(Action::Dialog(rollback_dialog(&targets)));
-            }
+            // Right-to-left, so these are added in reverse of how they read.
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let resp = ui
-                    .scope(|ui| {
-                        let w = &mut ui.visuals_mut().widgets;
-                        for st in [&mut w.inactive, &mut w.hovered] {
-                            st.corner_radius = egui::CornerRadius::same(6);
-                            st.bg_stroke = egui::Stroke::new(1.0, v("input-border"));
+                let patch = icon_button(ui, "\u{f0c5}", true).on_hover_text("Patch");
+                egui::Popup::menu(&patch).show(|ui| {
+                    if ui.add_enabled(has_tracked, egui::Button::new("Create Patch from Changes…")).clicked() {
+                        ui.close();
+                        if let Some(dest) = super::patch::save_patch("changes.patch") {
+                            actions.push(Action::Op(Op::CreatePatchFromChanges { staged_only: false, dest }));
                         }
-                        w.active.corner_radius = egui::CornerRadius::same(6);
-                        ui.visuals_mut().extreme_bg_color = v("input-bg");
-                        ui.add(
-                            egui::TextEdit::singleline(&mut filter)
-                                .hint_text("Filter files\u{2026}")
-                                .font(egui::FontId::proportional(12.0))
-                                .margin(egui::Margin { left: 30, right: 8, top: 6, bottom: 6 })
-                                .desired_width(ui.available_width().clamp(80.0, 200.0)),
-                        )
-                    })
-                    .inner;
-                ui.painter().text(
-                    resp.rect.left_center() + egui::vec2(15.0, 0.0),
-                    egui::Align2::CENTER_CENTER,
-                    "\u{f002}",
-                    egui::FontId::proportional(11.0),
-                    muted,
-                );
+                    }
+                    if ui.add_enabled(has_staged, egui::Button::new("Create Patch from Staged…")).clicked() {
+                        ui.close();
+                        if let Some(dest) = super::patch::save_patch("staged.patch") {
+                            actions.push(Action::Op(Op::CreatePatchFromChanges { staged_only: true, dest }));
+                        }
+                    }
+                    ui.separator();
+                    if ui.add_enabled(!busy, egui::Button::new("Apply Patch…")).clicked() {
+                        ui.close();
+                        if let Some(d) = super::patch::apply_patch_dialog() {
+                            actions.push(Action::Dialog(d));
+                        }
+                    }
+                });
+                // Target: the clicked file if any, otherwise every checked (staged) file.
+                let clicked: Option<StatusEntry> = selection
+                    .as_ref()
+                    .and_then(|(_, path)| view.status.iter().find(|e| &e.path == path).cloned());
+                let targets: Vec<StatusEntry> = match clicked {
+                    Some(e) => vec![e],
+                    None => staged.clone(),
+                };
+                let hover = match targets.as_slice() {
+                    [] => "Nothing to roll back".to_string(),
+                    [e] if e.is_untracked() => format!("Delete untracked '{}' from disk", e.path),
+                    [e] => format!("Discard all changes to '{}' and restore from HEAD", e.path),
+                    many => format!("Discard all changes to {} checked files and restore from HEAD", many.len()),
+                };
+                let rollback = icon_button(ui, "\u{f0e2}", !busy && !targets.is_empty());
+                if rollback.on_hover_text(hover).clicked() {
+                    actions.push(Action::Dialog(rollback_dialog(&targets)));
+                }
+                let staged_paths: Vec<String> = staged.iter().map(|e| e.path.clone()).collect();
+                let unstage_all = icon_button(ui, "\u{f066}", !busy && !staged_paths.is_empty());
+                if unstage_all.on_hover_text("Unstage All").clicked() {
+                    actions.push(Action::Op(Op::Unstage(staged_paths)));
+                }
+                if icon_button(ui, "\u{f00c}", !busy).on_hover_text("Stage All").clicked() {
+                    actions.push(Action::Op(Op::StageAll));
+                }
             });
         });
+        // Changes may have switched the tree setting above.
+        if tree != settings.commit_files_tree {
+            settings.commit_files_tree = tree;
+            settings.save();
+        }
+        ui.add_space(4.0);
+
+        // ---- file filter, full width
+        let resp = ui
+            .scope(|ui| {
+                let w = &mut ui.visuals_mut().widgets;
+                for st in [&mut w.inactive, &mut w.hovered] {
+                    st.corner_radius = egui::CornerRadius::same(6);
+                    st.bg_stroke = egui::Stroke::new(1.0, v("input-border"));
+                }
+                w.active.corner_radius = egui::CornerRadius::same(6);
+                ui.visuals_mut().extreme_bg_color = v("input-bg");
+                ui.add(
+                    egui::TextEdit::singleline(&mut filter)
+                        .hint_text("Filter files\u{2026}")
+                        .font(egui::FontId::proportional(12.0))
+                        .margin(egui::Margin { left: 30, right: 8, top: 6, bottom: 6 })
+                        .desired_width(f32::INFINITY),
+                )
+            })
+            .inner;
+        ui.painter().text(
+            resp.rect.left_center() + egui::vec2(15.0, 0.0),
+            egui::Align2::CENTER_CENTER,
+            "\u{f002}",
+            egui::FontId::proportional(11.0),
+            muted,
+        );
         ui.add_space(2.0);
 
         // ---- file sections
@@ -254,7 +251,7 @@ pub fn show(ui: &mut egui::Ui, view: &mut RepoView, settings: &mut Settings) {
                         }
                         for e in &conflicts {
                             let sel = selection.as_ref() == Some(&(false, e.path.clone()));
-                            ui.horizontal(|ui| {
+                            ui.horizontal_wrapped(|ui| {
                                 if file_label(ui, git_core::log::ChangeKind::Unmerged, &e.path, sel).clicked() {
                                     actions.push(Action::Diff(e.clone(), false));
                                 }
@@ -312,13 +309,7 @@ fn section(
     state
         .show_header(ui, |ui| {
             ui.label(RichText::new(title).size(13.0).color(crate::theme::var(dark, "text-primary")));
-            egui::Frame::new()
-                .fill(crate::theme::var(dark, "ctrl-bg"))
-                .corner_radius(9.0)
-                .inner_margin(egui::Margin::symmetric(7, 1))
-                .show(ui, |ui| {
-                    ui.label(RichText::new(entries.len().to_string()).size(11.0).color(crate::theme::var(dark, "text-secondary")));
-                });
+            count_badge(ui, &entries.len().to_string());
         })
         .body(|ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
@@ -450,7 +441,12 @@ fn tree_rows(
                 }
                 let muted = crate::theme::var(dark, "text-muted");
                 ui.label(RichText::new("\u{f07b}").size(11.0).color(muted));
-                ui.label(RichText::new(name).color(crate::theme::var(dark, "text-primary")));
+                // A long path must not hold the panel wide; keep room for the count.
+                ui.scope(|ui| {
+                    ui.set_max_width((ui.available_width() - 32.0).max(20.0));
+                    let text = RichText::new(name).color(crate::theme::var(dark, "text-primary"));
+                    ui.add(egui::Label::new(text).truncate());
+                });
                 ui.label(RichText::new(paths.len().to_string()).size(11.0).color(muted));
             })
             .body(|ui| tree_rows(ui, child, id, &full, staged, repo_root, selection, actions));
@@ -460,8 +456,22 @@ fn tree_rows(
     }
 }
 
-/// Collapsible panel title row: chevron + title on the left, `right` drawn right-to-left on the right. Returns true when clicked.
-fn panel_header(ui: &mut egui::Ui, title: &str, collapsed: bool, right: impl FnOnce(&mut egui::Ui)) -> bool {
+/// Collapsible panel title row: chevron + title on the left, `right` drawn right-to-left on the right.
+/// A count in a rounded bubble. Tinted from the text color, so it shows in every theme.
+fn count_badge(ui: &mut egui::Ui, text: &str) {
+    let dark = ui.visuals().dark_mode;
+    egui::Frame::new()
+        .fill(ui.visuals().text_color().gamma_multiply(0.1))
+        .corner_radius(9.0)
+        .inner_margin(egui::Margin::symmetric(7, 1))
+        .show(ui, |ui| {
+            let text = RichText::new(text).size(11.0).color(crate::theme::var(dark, "text-secondary"));
+            ui.add(egui::Label::new(text).wrap_mode(egui::TextWrapMode::Extend));
+        });
+}
+
+/// Collapsible panel title row: chevron, title and a count. Returns true when clicked.
+fn panel_header(ui: &mut egui::Ui, title: &str, collapsed: bool, note: &str) -> bool {
     let dark = ui.visuals().dark_mode;
     let mut clicked = false;
     ui.horizontal(|ui| {
@@ -475,9 +485,20 @@ fn panel_header(ui: &mut egui::Ui, title: &str, collapsed: bool, right: impl FnO
         job.append(&format!("{chevron}  "), 0.0, fmt(9.0, ui.visuals().weak_text_color()));
         job.append(title, 0.0, fmt(13.0, crate::theme::var(dark, "text-primary")));
         clicked = ui.add(egui::Button::new(job).frame(false)).clicked();
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), right);
+        count_badge(ui, note);
     });
     clicked
+}
+
+/// Borderless toolbar icon; the frame only shows on hover or press.
+fn icon_button(ui: &mut egui::Ui, glyph: &str, enabled: bool) -> egui::Response {
+    let color = crate::theme::var(ui.visuals().dark_mode, "text-primary");
+    let button = egui::Button::new(RichText::new(glyph).size(12.0).color(color))
+        .wrap_mode(egui::TextWrapMode::Extend)
+        .frame_when_inactive(false)
+        .corner_radius(4.0)
+        .min_size(egui::vec2(26.0, 24.0));
+    ui.add_enabled(enabled, button)
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -504,14 +525,16 @@ pub fn design_button(ui: &mut egui::Ui, icon: &str, label: &str, kind: BtnKind, 
     };
     if !icon.is_empty() {
         job.append(icon, 0.0, fmt(11.0));
-        job.append("  ", 0.0, fmt(12.0));
+        if !label.is_empty() {
+            job.append("  ", 0.0, fmt(12.0));
+        }
     }
     job.append(label, 0.0, fmt(12.5));
     ui.scope(|ui| {
         ui.spacing_mut().button_padding = egui::vec2(10.0, 4.0);
         ui.add_enabled(
             enabled,
-            egui::Button::new(job).fill(fill).stroke(egui::Stroke::new(1.0, stroke)).corner_radius(6.0).min_size(egui::vec2(0.0, 28.0)),
+            egui::Button::new(job).wrap_mode(egui::TextWrapMode::Extend).fill(fill).stroke(egui::Stroke::new(1.0, stroke)).corner_radius(6.0).min_size(egui::vec2(0.0, 28.0)),
         )
     })
     .inner

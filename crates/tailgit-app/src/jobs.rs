@@ -28,6 +28,7 @@ pub struct LogData {
     pub unpushed: std::collections::HashSet<String>,
 }
 
+#[derive(Clone)]
 pub struct DiffData {
     pub old_label: String,
     pub new_label: String,
@@ -37,6 +38,9 @@ pub struct DiffData {
     pub new_bytes: Option<Vec<u8>>,
 }
 
+/// Context lines that cover any file the diff accepts.
+const WHOLE_FILE: usize = 1 << 30;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DiffRequest {
     pub title: String,
@@ -44,6 +48,8 @@ pub struct DiffRequest {
     pub old_path: String,
     pub new: Source,
     pub new_path: String,
+    /// Keep every unchanged line in the unified view instead of folding them.
+    pub full: bool,
 }
 
 /// Workspace overview numbers that the status does not carry.
@@ -193,10 +199,11 @@ impl Jobs {
             let result = (|| -> git_core::Result<DiffData> {
                 let old = content::read(git, &request.old, &request.old_path)?;
                 let new = content::read(git, &request.new, &request.new_path)?;
+                let context = if request.full { WHOLE_FILE } else { 3 };
                 Ok(DiffData {
                     old_label: source_label(&request.old),
                     new_label: source_label(&request.new),
-                    diff: content::diff(old.as_deref(), new.as_deref(), 3),
+                    diff: content::diff(old.as_deref(), new.as_deref(), context),
                     old_bytes: old,
                     new_bytes: new,
                 })

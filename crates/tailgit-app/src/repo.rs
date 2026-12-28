@@ -148,6 +148,10 @@ pub struct DiffView {
     pub data: Option<Result<DiffData, String>>,
     /// Lines selected for partial stage / unstage / rollback.
     pub selected: std::collections::BTreeSet<git_core::partial::LineKey>,
+    /// Line of the new file at the top of the view (0-based, with the scrolled part of it).
+    pub top_line: f32,
+    /// One-shot: scroll to `top_line` once the data is there.
+    pub restore: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -530,12 +534,12 @@ impl RepoView {
         if self.diff.as_ref().is_some_and(|d| d.request == request && d.data.is_some()) {
             return;
         }
+        self.diff = Some(self.load_diff_view(request));
+    }
+
+    fn load_diff_view(&self, request: DiffRequest) -> DiffView {
         self.jobs.load_diff(request.clone());
-        self.diff = Some(DiffView {
-            request,
-            data: None,
-            selected: Default::default(),
-        });
+        DiffView { request, data: None, selected: Default::default(), top_line: 0.0, restore: false }
     }
 
     /// Diff of a file changed by a commit, against its first parent.
@@ -551,6 +555,7 @@ impl RepoView {
             Source::Revision(details.hash.clone())
         };
         self.open_diff(DiffRequest {
+            full: false,
             title: change.path.clone(),
             old,
             old_path: change.old_path.clone().unwrap_or_else(|| change.path.clone()),
@@ -587,6 +592,7 @@ impl RepoView {
     pub fn diff_header(&self) -> HeaderCtx {
         HeaderCtx {
             on_disk: self.diff.as_ref().is_some_and(|d| std::path::Path::new(&self.root).join(&d.request.new_path).is_file()),
+            embedded: false,
         }
     }
 
@@ -613,38 +619,42 @@ impl RepoView {
     /// Diff of a working tree entry. `staged` selects HEAD↔index, otherwise index↔work tree.
     pub fn open_status_diff(&mut self, entry: &StatusEntry, staged: bool) {
         self.commit_selection = Some((staged, entry.path.clone()));
-        let (old, new) = if entry.is_untracked() {
-            (Source::Empty, Source::WorkTree)
-        } else if entry.is_conflicted() {
-            (Source::Revision("HEAD".into()), Source::WorkTree)
-        } else if staged {
-            let old = if entry.index == 'A' {
-                Source::Empty
-            } else {
-                Source::Revision("HEAD".into())
-            };
-            let new = if entry.index == 'D' { Source::Empty } else { Source::Index };
-            (old, new)
-        } else {
-            let new = if entry.worktree == 'D' {
-                Source::Empty
-            } else {
-                Source::WorkTree
-            };
-            (Source::Index, new)
-        };
-        let old_path = if staged {
-            entry.orig_path.clone().unwrap_or_else(|| entry.path.clone())
-        } else {
-            entry.path.clone()
-        };
-        self.open_diff(DiffRequest {
-            title: entry.path.clone(),
-            old,
-            old_path,
-            new,
-            new_path: entry.path.clone(),
-        });
+        self.open_diff(status_diff_request(entry, staged));
+    }
+
+    /// Diff request for the uncommitted changes of the file open in the editor;
+    /// `None` when it has none. Unstaged changes win over staged ones.
+    pub fn file_changes_request(&self) -> Option<DiffRequest> {
+        let file = self.folder.open_file.as_ref()?;
+        let entry = self.status.iter().find(|e| e.path == file.rel_path && !e.is_ignored())?;
+        // The editor keeps showing the whole file, with the changes marked in it.
+        Some(DiffRequest { full: true, ..status_diff_request(entry, entry.is_staged() && !entry.is_unstaged()) })
+    }
+
+    /// Switches the file editor between the text and its uncommitted changes.
+    pub fn toggle_file_changes(&mut self) {
+        match self.folder.changes.take() {
+            Some(shown) => self.folder.restore_line = Some(shown.top_line),
+            None => self.show_file_changes(self.folder.top_line),
+        }
+    }
+
+    /// Shows the uncommitted changes with `top_line` at the top; the editor when there are none.
+    fn show_file_changes(&mut self, top_line: f32) {
+        self.folder.changes =
+            self.file_changes_request().map(|r| DiffView { top_line, restore: true, ..self.load_diff_view(r) });
+        if self.folder.changes.is_none() {
+            self.folder.restore_line = Some(top_line);
+        }
+    }
+
+    /// Follows the file's status: staging the last change moves on to the staged
+    /// diff, and a file without changes goes back to the editor.
+    fn sync_file_changes(&mut self) {
+        let Some(shown) = &self.folder.changes else { return };
+        if self.file_changes_request().as_ref() != Some(&shown.request) {
+            self.show_file_changes(shown.top_line);
+        }
     }
 
     /// Opens the Conflicts dialog (IntelliJ's `MultipleFileMergeDialog`).
@@ -810,10 +820,17 @@ impl RepoView {
                 }
             }
             Msg::Diff { request, result } => {
-                if let Some(d) = &mut self.diff {
-                    if d.request == request {
-                        d.data = Some(result);
-                    }
+                // Both views may show the same diff; each needs its own copy of the result.
+                let mut views = [&mut self.diff, &mut self.folder.changes]
+                    .into_iter()
+                    .flatten()
+                    .filter(|d| d.request == request);
+                let first = views.next();
+                if let Some(second) = views.next() {
+                    second.data = Some(result.clone());
+                }
+                if let Some(first) = first {
+                    first.data = Some(result);
                 }
             }
             Msg::Status(result) => match result {
@@ -821,6 +838,7 @@ impl RepoView {
                     self.status = status;
                     self.state = state;
                     self.status_error = None;
+                    self.sync_file_changes();
                     if self.open_conflicts_on_status {
                         self.open_conflicts_on_status = false;
                         // A rebase reports its stop through the banner instead (GitRebaseProcess).
@@ -1012,7 +1030,8 @@ impl RepoView {
                     }
                     self.open_conflicts_on_status = true;
                 }
-                if let Some(d) = &mut self.diff {
+                self.folder.reload_if_clean();
+                for d in [&mut self.diff, &mut self.folder.changes].into_iter().flatten() {
                     d.data = None;
                     d.selected.clear();
                     let req = d.request.clone();
@@ -1024,6 +1043,43 @@ impl RepoView {
                 self.fs_dirty = Some(Instant::now());
             }
         }
+    }
+}
+
+/// Request for the diff of a working tree entry. `staged` selects HEAD↔index, otherwise index↔work tree.
+fn status_diff_request(entry: &StatusEntry, staged: bool) -> DiffRequest {
+    let (old, new) = if entry.is_untracked() {
+        (Source::Empty, Source::WorkTree)
+    } else if entry.is_conflicted() {
+        (Source::Revision("HEAD".into()), Source::WorkTree)
+    } else if staged {
+        let old = if entry.index == 'A' {
+            Source::Empty
+        } else {
+            Source::Revision("HEAD".into())
+        };
+        let new = if entry.index == 'D' { Source::Empty } else { Source::Index };
+        (old, new)
+    } else {
+        let new = if entry.worktree == 'D' {
+            Source::Empty
+        } else {
+            Source::WorkTree
+        };
+        (Source::Index, new)
+    };
+    let old_path = if staged {
+        entry.orig_path.clone().unwrap_or_else(|| entry.path.clone())
+    } else {
+        entry.path.clone()
+    };
+    DiffRequest {
+        full: false,
+        title: entry.path.clone(),
+        old,
+        old_path,
+        new,
+        new_path: entry.path.clone(),
     }
 }
 

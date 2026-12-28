@@ -45,9 +45,12 @@ pub fn var(dark: bool, key: &str) -> Color32 {
     css::palette(dark).color(key)
 }
 
+/// Font family of code views; registered by `install_fonts`.
+pub const EDITOR_FAMILY: &str = "editor";
+
 pub fn install(ctx: &egui::Context, settings: &crate::settings::Settings) {
     css::select(&settings.light_scheme, &settings.dark_scheme, &settings.editor_light_scheme, &settings.editor_dark_scheme, false);
-    install_fonts(ctx, &settings.ui_font, settings.ui_font_weight);
+    install_fonts(ctx, &settings.ui_font, settings.ui_font_weight, &settings.editor_font);
     apply_font_size(ctx, settings.ui_font_size);
     apply_text_options(ctx, settings.text_hinting, settings.text_subpixel);
     apply_appearance(ctx, settings.appearance);
@@ -88,6 +91,21 @@ pub fn system_families() -> &'static [String] {
     })
 }
 
+/// Sorted family names of the installed monospace fonts.
+pub fn monospace_families() -> &'static [String] {
+    static FAMILIES: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    FAMILIES.get_or_init(|| {
+        let mut db = fontdb::Database::new();
+        db.load_system_fonts();
+        let mut names: Vec<String> =
+            db.faces().filter(|f| f.monospaced).filter_map(|f| f.families.first().map(|(n, _)| n.clone())).collect();
+        names.sort_by_key(|n| n.to_lowercase());
+        names.dedup();
+        names.retain(|n| !n.starts_with('.') && n != "System");
+        names
+    })
+}
+
 fn load_family(name: &str) -> Option<FontData> {
     let mut db = fontdb::Database::new();
     db.load_system_fonts();
@@ -113,7 +131,7 @@ fn load(path: &str) -> Option<FontData> {
     std::fs::read(path).ok().map(FontData::from_owned)
 }
 
-pub fn install_fonts(ctx: &egui::Context, ui_font: &str, weight: f32) {
+pub fn install_fonts(ctx: &egui::Context, ui_font: &str, weight: f32, editor_font: &str) {
     let mut fonts = FontDefinitions::default();
     // Inter (SIL OFL 1.1) is bundled; "System" is SF Pro; anything else is an installed family.
     let system = || load("/System/Library/Fonts/SFNS.ttf").or_else(|| load("/System/Library/Fonts/HelveticaNeue.ttc"));
@@ -149,6 +167,14 @@ pub fn install_fonts(ctx: &egui::Context, ui_font: &str, weight: f32) {
     for fam in [FontFamily::Proportional, FontFamily::Monospace] {
         fonts.families.entry(fam).or_default().insert(0, "fa".into());
     }
+    // Code views: the chosen face first, then everything the monospace family offers.
+    let mut editor = fonts.families.get(&FontFamily::Monospace).cloned().unwrap_or_default();
+    if let Some(f) = Some(editor_font).filter(|n| *n != "System").and_then(load_family) {
+        fonts.font_data.insert("editor-face".into(), Arc::new(f));
+        // After "fa", which has to stay first for the icons.
+        editor.insert(1.min(editor.len()), "editor-face".into());
+    }
+    fonts.families.insert(FontFamily::Name(EDITOR_FAMILY.into()), editor);
     ctx.set_fonts(fonts);
 }
 

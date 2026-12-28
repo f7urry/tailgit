@@ -11,6 +11,20 @@ pub const DIFF_FONT_SIZE: &str = "diff_font_size";
 pub const DIFF_MARKS: &str = "diff_marks";
 pub const LABEL_PREFS: &str = "label_prefs";
 
+fn editor_font_size(ctx: &egui::Context) -> f32 {
+    ctx.data(|d| d.get_temp::<f32>(egui::Id::NULL.with(DIFF_FONT_SIZE))).unwrap_or(12.5)
+}
+
+/// The font code is drawn with, as chosen in the editor settings.
+pub fn editor_font(ctx: &egui::Context) -> egui::FontId {
+    egui::FontId::new(editor_font_size(ctx), egui::FontFamily::Name(crate::theme::EDITOR_FAMILY.into()))
+}
+
+/// Height of one line of code at the chosen size.
+pub fn editor_line_height(ctx: &egui::Context) -> f32 {
+    (editor_font_size(ctx) + 9.0).max(18.0).round()
+}
+
 /// Pushes diff preferences to where the renderers read them.
 pub fn publish(ctx: &egui::Context, s: &Settings) {
     ctx.data_mut(|d| {
@@ -361,6 +375,21 @@ fn editor_card(ui: &mut egui::Ui, s: &mut Settings) {
                         });
                     }
                 });
+                ui.columns(2, |c| {
+                    c[0].spacing_mut().item_spacing.y = 4.0;
+                    caption(&mut c[0], "Editor font");
+                    let selected = if s.editor_font == "System" { "System (SF Mono)" } else { &s.editor_font }.to_string();
+                    combo_full("editor_font", selected, w / 2.0 - 10.0).show_ui(&mut c[0], |ui| {
+                        ui.selectable_value(&mut s.editor_font, "System".to_string(), "System (SF Mono)");
+                        ui.separator();
+                        for name in crate::theme::monospace_families() {
+                            ui.selectable_value(&mut s.editor_font, name.clone(), name);
+                        }
+                    });
+                    c[1].spacing_mut().item_spacing.y = 4.0;
+                    caption(&mut c[1], "Editor font size");
+                    stepper(&mut c[1], &mut s.diff_font_size, 9.0..=24.0, true);
+                });
                 ui.label(
                     RichText::new("Colors of the diff panel, merge window, file editor and conflicts dialog. Add your own with Import… using a .css file marked /* @kind: editor */.")
                         .size(11.5)
@@ -372,8 +401,8 @@ fn editor_card(ui: &mut egui::Ui, s: &mut Settings) {
                 let d = dark(ui);
                 caption(ui, if d { "Preview (dark)" } else { "Preview (light)" });
                 let pal = syntax::palette(d);
-                let font = egui::FontId::monospace(11.5);
-                let line_h = 16.0;
+                let font = editor_font(ui.ctx());
+                let line_h = editor_line_height(ui.ctx());
                 egui::Frame::new()
                     .fill(pal.bg)
                     .stroke(egui::Stroke::new(1.0, v(ui, "ctrl-divider")))
@@ -389,7 +418,10 @@ fn editor_card(ui: &mut egui::Ui, s: &mut Settings) {
                             job.append(&gutter.join("\n"), 0.0, egui::TextFormat { font_id: font.clone(), color: pal.lineno, line_height: Some(line_h), ..Default::default() });
                             ui.add(egui::Label::new(job).selectable(false));
                             let code = syntax::job(EDITOR_PREVIEW, Lang::Java, &pal, &font, line_h);
-                            ui.add(egui::Label::new(code).selectable(false).truncate());
+                            // Cut long lines at the edge; truncating would drop every line after the first.
+                            egui::ScrollArea::horizontal().id_salt("editor_preview").show(ui, |ui| {
+                                ui.add(egui::Label::new(code).selectable(false).extend());
+                            });
                         });
                     });
             });
@@ -456,11 +488,9 @@ fn typography_card(ui: &mut egui::Ui, s: &mut Settings, min_h: f32) -> f32 {
 }
 
 fn diff_card(ui: &mut egui::Ui, s: &mut Settings) {
-    card(ui, "Diff View", "Font & layout", 0.0, |ui| {
+    card(ui, "Diff View", "Layout", 0.0, |ui| {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 16.0;
-            ui.label(RichText::new("Font size:").strong().size(12.0).color(v(ui, "text-secondary")));
-            stepper(ui, &mut s.diff_font_size, 9.0..=24.0, false);
             check(ui, &mut s.diff_marks, "Show -+ marks");
             check(ui, &mut s.side_by_side, "Side-by-side");
         });
@@ -649,6 +679,7 @@ fn reset_defaults(s: &mut Settings) {
     s.text_hinting = d.text_hinting;
     s.text_subpixel = d.text_subpixel;
     s.diff_font_size = d.diff_font_size;
+    s.editor_font = d.editor_font;
     s.diff_marks = d.diff_marks;
     s.side_by_side = d.side_by_side;
     s.sort_topo = d.sort_topo;
@@ -675,7 +706,7 @@ fn snapshot(s: &Settings) -> impl PartialEq {
         (s.merge_auto_apply, s.label_position, s.label_style, s.branch_click_split, s.split_orientation),
         (s.pull_merge, s.pull_rebase, s.pull_ff, s.verbose_git),
         (s.tag_position, s.tag_style, s.ref_columns),
-        (s.editor_light_scheme.clone(), s.editor_dark_scheme.clone()),
+        (s.editor_light_scheme.clone(), s.editor_dark_scheme.clone(), s.editor_font.clone()),
     )
 }
 
